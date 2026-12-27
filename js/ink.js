@@ -1,6 +1,6 @@
 // The pen engine: input, strokes, pages, selection, undo, and drawing. The toolbar and panels live in inkview.js.
 import { getStroke } from '../vendor/perfect-freehand.js';
-import { h, uid, clamp, debounce, dark } from './util.js';
+import { h, uid, clamp, debounce } from './util.js';
 import { put, del, watchNote, DEVICE, prefs } from './store.js';
 import { rows, layout, equalsIn } from './rows.js';
 import { pace } from './glass.js';
@@ -52,7 +52,7 @@ export function paint(ctx, s, darkPage, alpha = 1) {
 export const PAPERS = [['blank', 'Blank'], ['ruled', 'Ruled'], ['narrow', 'Narrow ruled'], ['grid', 'Grid'], ['dots', 'Dotted'], ['graph', 'Graph paper'], ['cornell', 'Cornell'], ['iso', 'Isometric'], ['music', 'Music']];
 export const TINTS = [['auto', 'White', '#fff'], ['cream', 'Cream', '#FBF6E9'], ['legal', 'Yellow', '#FFF9CF'], ['blue', 'Blue', '#EEF5FD'], ['dark', 'Black', '#1C1C1E']];
 export const SIZES = { a4: [794, 1123, 'A4'], a4l: [1123, 794, 'A4 landscape'], letter: [816, 1056, 'Letter'], phone: [960, 1180, 'Wide page, grows as you write'], wide: [1400, 1400, 'Large canvas, grows as you write'] };
-export const isDark = pg => pg.tint === 'dark' || ((pg.tint || 'auto') === 'auto' && !pg.bg && dark());
+export const isDark = pg => pg.tint === 'dark' || ((pg.tint || 'auto') === 'auto' && !pg.bg && !!prefs.darkPaper);
 export const paperColor = pg => isDark(pg) ? '#1C1C1E' : pg.bg ? '#fff' : (TINTS.find(t => t[0] === pg.tint) || TINTS[0])[2];
 /** Ruling as line segments and dots, shared by the screen and the PDF export. */
 export function ruling(pg) {
@@ -111,7 +111,7 @@ export class Ink extends EventTarget {
   saveChunk(id) { this.save('c' + id, () => { const c = this.chunks.get(id); if (!c) return; Object.keys(c.s).length ? put(`notes/${this.id}/ink/${id}`, { p: c.p, s: c.s }) : (this.chunks.delete(id), del(`notes/${this.id}/ink/${id}`)); }); this.dirty(); }
   dirty() { this.fire('dirty'); }
   flush() { [...this.saves.values()].forEach(f => f.now()); }
-  destroy() { this.flush(); this.un?.forEach(f => f()); this.ro.disconnect(); cancelAnimationFrame(this.raf); clearTimeout(this.settleT); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); this.host.replaceChildren(); this.dead = true; }
+  destroy() { this.flush(); this.un?.forEach(f => f()); this.ro.disconnect(); cancelAnimationFrame(this.raf); clearTimeout(this.settleT); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); document.removeEventListener('selectionchange', this.onSelect); this.host.replaceChildren(); this.dead = true; }
 
   /* ---------- low-level edits (undo wraps these) ---------- */
   _add(pg, list) {
@@ -166,7 +166,7 @@ export class Ink extends EventTarget {
     const view = [x, y, x + this.ww / z, y + this.hh / z];
     for (const p of this.pages) {
       const near = p.y < view[3] + this.hh / z && p.y + p.h > view[1] - this.hh / z; if (!near) { p.cache = null; p.pdf = p.pdf && Math.abs(p.y - view[1]) > 4 * this.hh / z + 3000 ? null : p.pdf; p.el.style.visibility = 'hidden'; continue; }
-      p.el.style.visibility = ''; const vis = hit([p.x, p.y, p.x + p.w, p.y + p.h], view); const ox = (p.x - x) * k, oy = (p.y - y) * k, dk = isDark(p);
+      p.el.style.visibility = ''; const vis = hit([p.x, p.y, p.x + p.w, p.y + p.h], view); const ox = (p.x - x) * k, oy = (p.y - y) * k, dk = isDark(p); p.el.classList.toggle('dk', dk);
       if (p.bg && (vis || !this.moving)) this.renderPdf?.(p, k, this.moving);
       if (!vis) continue;
       B.setTransform(k, 0, 0, k, ox, oy); B.shadowColor = dk ? 'rgba(0,0,0,.6)' : 'rgba(0,0,0,.16)'; B.shadowBlur = 14 * d; B.shadowOffsetY = 3 * d; B.fillStyle = paperColor(p); B.fillRect(0, 0, p.w, p.h); B.shadowColor = 'transparent';
@@ -199,7 +199,17 @@ export class Ink extends EventTarget {
     const pinch0 = () => { const P = [...T.values()].slice(0, 2); g = { d: P[1] ? Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]) : 0, c: P[1] ? [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2] : P[0].slice(), z: this.cam.z, n: P.length }; };
     /* Android drops the side button from the events of a pen that touches the screen, and reports it as a plain press while the pen hovers. So what the hovering pen last said decides whether the stroke erases. */
     const side = (e, on) => { if (this.side && !on && !this.act && this.tool !== 'eraser') this.live(); this.side = on; this.sideAt = e.timeStamp; if (on && !this.act) this.ring(e); };
+    /* Chrome on Android keeps a touch made with the side button held to itself and selects text with it: the page gets no pointer events at all. So while the pen hovers, invisible text covers the page, and where the selection ends is where the pen is. */
+    const android = /Android/.test(navigator.userAgent), net = h('div.pennet', { 'aria-hidden': 'true' }); let netW = 0, idle = 0, away = 0;
+    const cast = on => { on &&= android && !this.locked; if (on && netW !== this.ww + this.hh * 1e4) { netW = this.ww + this.hh * 1e4; if (!net.isConnected) H.append(net); net.textContent = ('a '.repeat(Math.ceil(this.ww / 9)) + '\n').repeat(Math.ceil(this.hh / 8)); } net.classList.toggle('on', !!on); clearTimeout(away); if (on) away = setTimeout(() => this.netting || cast(false), 1500); };
+    const lift = () => { clearTimeout(idle); if (this.netting) { this.netting = false; if (this.act) this.end({}); getSelection().removeAllRanges(); } };
+    this.onSelect = () => {
+      const s = getSelection(), n = s.focusNode; if (!s.rangeCount || !n || !net.contains(n) || !net.classList.contains('on')) return; const R = document.createRange(), at = (node, o) => { if (node.nodeType !== 3) { node = net.firstChild; o = Math.min(o, 1) * node.length; } R.setStart(node, o); R.collapse(true); const b = R.getBoundingClientRect(); return b.height ? { clientX: b.left, clientY: (b.top + b.bottom) / 2, target: H, pointerType: 'pen', pressure: .5 } : null; }, z = at(n, s.focusOffset); if (!z) return;
+      if (!this.netting) { if (this.act) return; stop(); this.netting = true; this.fire('pen'); this.begin(at(s.anchorNode, s.anchorOffset) || z, 'eraser'); if (this.act?.t !== 'erase') return; } if (this.act) this.move([z]); clearTimeout(idle); idle = setTimeout(lift, 900);
+    };
+    document.addEventListener('selectionchange', this.onSelect);
     H.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'pen' || e.pressure) { lift(); cast(false); }
       if (e.target.closest('.obj:not(.cover), .addpage, .selbar, .hnd, .noink')) return;
       if (e.pointerType === 'pen' && !e.pressure) return side(e, true); // a click of the side button in the air
       stop(); const p = ptr(e); if (e.pointerType === 'pen') { this.penAt = e.timeStamp; this.fire('pen'); }
@@ -217,7 +227,7 @@ export class Ink extends EventTarget {
       this.begin(e, e.pointerType === 'pen' && (e.buttons & 34 || e.button === 5 || this.side && e.timeStamp - this.sideAt < 2000) ? 'eraser' : null);
     });
     H.addEventListener('pointermove', e => {
-      if (e.pointerType === 'pen' && !e.pressure && e.pointerId !== this.pid) { this.hoverAt = e.timeStamp; side(e, (e.buttons & 35) > 0); }
+      if (e.pointerType === 'pen' && !e.pressure && e.pointerId !== this.pid) { this.hoverAt = e.timeStamp; lift(); side(e, (e.buttons & 35) > 0); cast(this.side || !/lasso|hand|text/.test(this.tool) && !document.elementsFromPoint(e.clientX, e.clientY).some(x => x.closest('.obj, .addpage, .selbar, .hnd, .noink'))); }
       if (T.has(e.pointerId)) {
         const p = ptr(e), was = T.get(e.pointerId); T.set(e.pointerId, p); if (tap) tap.moved = Math.max(tap.moved, tap.moved + Math.hypot(p[0] - was[0], p[1] - was[1]));
         if (g) { const P = [...T.values()].slice(0, 2); if (P.length !== g.n) { pinch0(); return; } const c = P[1] ? [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2] : P[0]; const dx = c[0] - g.c[0], dy = c[1] - g.c[1]; this.cam.x -= dx / this.cam.z; this.cam.y -= dy / this.cam.z; g.c = c.slice(); const dt = Math.max(1, e.timeStamp - (g.t || e.timeStamp - 16)); g.t = e.timeStamp; vel = [vel[0] * .6 + dx / dt * .4, vel[1] * .6 + dy / dt * .4]; if (P[1]) { const D = Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]); if (g.d > 20) this.zoomAt(g.z * D / g.d, c[0], c[1]); } this.clampCam(); this.draw(); this.settle(); return; }
