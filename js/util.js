@@ -5,6 +5,8 @@ export const uid = (n = 10) => Array.from(crypto.getRandomValues(new Uint8Array(
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const debounce = (f, ms) => { let t; const g = (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; g.cancel = () => clearTimeout(t); return g; };
 export const coarse = () => matchMedia('(pointer: coarse)').matches;
+/** Folding phones and tablets may ask for desktop sites and then call themselves plain Linux. */
+export const android = /Android/.test(navigator.userAgent) || /Linux/.test(navigator.userAgent) && navigator.maxTouchPoints > 0;
 export const phone = () => innerWidth < 700;
 
 /** h('button.cls', {onclick, title}, 'text', node, …). Strings always become text, never markup. */

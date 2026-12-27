@@ -1,11 +1,13 @@
 // Only for the copy of the app on its own web address: installing it, updating it, and setting up sync.
-import { h, icon, sheet, toast, dialog } from './util.js';
+import { h, android, icon, sheet, toast, dialog } from './util.js';
 import { config, setConfig, checkKey, readInvite, inviteUrl, KEY_URL } from './cloud.js';
 
 export const hosted = !window.claude;
 let prompt = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; }); addEventListener('appinstalled', () => { prompt = null; toast('Notes is installed'); });
+if (hosted && !android) document.querySelector('link[rel=manifest]')?.setAttribute('href', 'desktop.webmanifest');
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
+let reg = null, going = false; // the offline copy, and whether an update was asked for
 /** Runs before the notes open. #setup in the address opens the sync form, or the code for the next device once there is a key. A link from another device can carry the sync key; it is only taken after a yes, because notes here would go to that repository. */
 export async function boot() {
   if (!hosted) return; if (location.hash === '#setup') { history.replaceState(null, '', location.pathname + location.search); setTimeout(config() ? invite : setup, 400); }
@@ -13,19 +15,26 @@ export async function boot() {
   if (location.hash.startsWith('#sync=')) { history.replaceState(null, '', location.pathname + location.search); if (!c) toast('That sync link is not complete. Scan the code again.', { ms: 6000 }); }
   const had = config(); if (c && !(had?.repo === c.repo && had.token === c.token) && await dialog({ title: 'Sync this device?', text: `Notes will be kept in ${c.repo} on GitHub, together with any notes already on this device.`, ok: 'Sync' })) { setConfig(c); toast('Sync is on'); }
   navigator.storage?.persist?.().catch(() => {});
-  if (!navigator.serviceWorker || !isSecureContext) return; const old = navigator.serviceWorker.controller; let going = false;
+  if (!navigator.serviceWorker || !isSecureContext) return; const old = navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (going) location.reload(); });
   navigator.serviceWorker.register('sw.js').then(r => {
-    const offer = w => { if (w && old) toast('A new version is ready', { action: 'Update', act: () => { going = true; w.postMessage('go'); }, ms: 12000 }); }; offer(r.waiting);
+    reg = r; const offer = w => { if (w && going) w.postMessage('go'); else if (w && old) toast('A new version is ready', { action: 'Update', act: () => { going = true; w.postMessage('go'); }, ms: 12000 }); }; offer(r.waiting);
     r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
   }).catch(e => console.warn('offline copy', e.message));
 }
 
 const row = (t, note, ic, f) => h('button.row', { type: 'button', onclick: f }, h('span.grow1', {}, t, note && h('small', {}, note)), icon(ic, 19));
+/** Looks for a new version now, instead of at the next start, and opens it. */
+async function update(e) {
+  const b = e.currentTarget, note = b.querySelector('small'), say = (t, done) => { note.setAttribute('role', 'status'); note.textContent = t; b.inert = !done; if (done) going = false; }; const off = () => say('You are offline. Connect to the internet, then try again.', true); if (!navigator.onLine) return off(); if (!reg) return location.reload(); say('Checking');
+  try { await reg.update(); } catch { return navigator.onLine ? say('Could not check for a new version. Try again in a minute.', true) : off(); }
+  going = true; const w = reg.installing; if (reg.waiting && !w) return reg.waiting.postMessage('go'); if (!w) return say('You have the newest version', true);
+  say('Downloading the new version'); w.addEventListener('statechange', () => { if (w.state === 'redundant') say('The download stopped. Try again.', true); });
+}
 /** The rows this copy of the app adds to Settings. */
-export function installRow() {
-  if (!hosted || installed()) return null;
-  return h('div.group', {}, row('Install Notes', 'Opens full screen from your home screen, also without internet', 'import', async () => { if (prompt) { const p = prompt; prompt = null; p.prompt(); return; } sheet({ title: 'Install Notes', body: h('ol.how', {}, h('li', {}, /iPhone|iPad/.test(navigator.userAgent) ? 'In Safari, tap the share button.' : 'Open the browser menu, the three dots.'), h('li', {}, /iPhone|iPad/.test(navigator.userAgent) ? 'Choose Add to Home Screen.' : 'Choose Install app, or Add to Home screen.')) }); }));
+export function appRows() {
+  if (!hosted) return null;
+  return h('div.group', {}, row('Update Notes', 'Checks for a new version and opens it', 'redo', update), !installed() && row('Install Notes', 'Opens full screen from your home screen, also without internet', 'import', async () => { if (prompt) { const p = prompt; prompt = null; p.prompt(); return; } sheet({ title: 'Install Notes', body: h('ol.how', {}, h('li', {}, /iPhone|iPad/.test(navigator.userAgent) ? 'In Safari, tap the share button.' : 'Open the browser menu, the three dots.'), h('li', {}, /iPhone|iPad/.test(navigator.userAgent) ? 'Choose Add to Home Screen.' : 'Choose Install app, or Add to Home screen.')) }); }));
 }
 export function syncRows() {
   if (!hosted) return null; const c = config(); if (!c) return [row('Set up sync', 'Keeps your phone, tablet and computer the same, through your own GitHub', 'cloudup', setup)];

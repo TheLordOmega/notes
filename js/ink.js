@@ -1,6 +1,6 @@
 // The pen engine: input, strokes, pages, selection, undo, and drawing. The toolbar and panels live in inkview.js.
 import { getStroke } from '../vendor/perfect-freehand.js';
-import { h, uid, clamp, debounce } from './util.js';
+import { h, android, uid, clamp, debounce } from './util.js';
 import { put, del, watchNote, DEVICE, prefs } from './store.js';
 import { rows, layout, equalsIn } from './rows.js';
 import { pace } from './glass.js';
@@ -204,7 +204,7 @@ export class Ink extends EventTarget {
     /* Android drops the side button from the events of a pen that touches the screen, and reports it as a plain press while the pen hovers. So what the hovering pen last said decides whether the stroke erases. */
     const side = (e, on) => { if (this.side && !on && !this.act && this.tool !== 'eraser') this.live(); this.side = on; this.sideAt = e.timeStamp; if (on && !this.act) this.ring(e); };
     /* Chrome on Android keeps a touch made with the side button held to itself and selects text with it: the page gets no pointer events at all. So while the pen hovers, invisible text covers the page, and where the selection ends is where the pen is. */
-    const android = /Android/.test(navigator.userAgent), net = h('div.pennet', { 'aria-hidden': 'true' }); let netW = 0, idle = 0, away = 0;
+    const net = h('div.pennet', { 'aria-hidden': 'true' }); let netW = 0, idle = 0, away = 0;
     const cast = on => { on &&= android && !this.locked; if (on && netW !== this.ww + this.hh * 1e4) { netW = this.ww + this.hh * 1e4; if (!net.isConnected) H.append(net); net.textContent = ('a '.repeat(Math.ceil(this.ww / 9)) + '\n').repeat(Math.ceil(this.hh / 8)); } net.classList.toggle('on', !!on); clearTimeout(away); if (on) away = setTimeout(() => this.netting || cast(false), 1500); };
     const lift = () => { clearTimeout(idle); if (this.netting) { this.netting = false; if (this.act) this.end({}); getSelection().removeAllRanges(); } };
     this.onSelect = () => {
