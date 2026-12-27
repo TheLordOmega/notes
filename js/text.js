@@ -2,7 +2,7 @@
 import { h, $, $$, icon, btn, menu, popover, toast, dialog, debounce, uid, pick, closePop, clamp, dark, sheet, phone } from './util.js';
 import { put, watchNote, readNote, notes, blobs, patchNote, createNote, setPref, prefs, DEVICE } from './store.js';
 import { clean, adopt, hydrateMaths, htmlToMd, mdToHtml, rich, plain } from './md.js';
-import { loadMaths, evalLine, graph, tex, exprTex, fmt, exact, variables, parses, norm, loadKatex, GCOL } from './maths.js';
+import { loadMaths, evalLine, graph, tex, exprTex, fmt, exact, variables, parses, norm, loadKatex, GCOL, worth } from './maths.js';
 import { paint, prep, rows } from './ink.js';
 import { blockOf, setBlock, setList, inList, insertAt, tidy } from './blocks.js';
 import { readInk, readError, warm } from './read.js';
@@ -38,7 +38,6 @@ export function liveMaths(root) {
   loadMaths().then(() => { up = true; scan(); });
   const extract = s => { s = s.replaceAll(ZW, '').replace(/\u00a0/g, ' '); const m = s.match(/=\s*$/); if (!m) return null; let e = s.slice(0, m.index); if (/[=<>!:]$/.test(e)) return null; const words = e.split(/(?<=[:;,?])\s+|\s{2,}/); e = words.at(-1).trim(); for (let i = 0; i < 12 && e; i++) { if (parses(e) && evalAny(e)) return e; const k = e.search(/\s/); if (k < 0) return null; e = e.slice(k + 1).trim(); } return null; };
   /** A symbolic result earns its place only when it says something new, so "a=" stays quiet while you define a. */
-  const bare = s => s.replace(/[\s*]/g, ''), worth = (e, r) => typeof r.value === 'number' || !/^[a-z]\w*$/i.test(r.text) && /\d|\[/.test(r.text) && !/[a-z]/i.test(r.text.replace(/\b(pi|sqrt|e|i)\b/g, '')) || /\b[a-z]{3,}\(/i.test(e) || /\(/.test(e) && bare(r.text).length < bare(e).length || r.value?.units;
   let ctx = { sc: {}, eq: [] }; const evalAny = e => { const r = evalLine(e, { ...ctx.sc }, ctx.eq); return r?.text && worth(e, r) ? r : null; };
   const lines = () => $$('p,li,h2,h3,td,blockquote,div', root).filter(b => !b.closest('figure') && !b.querySelector('p,li,div'));
   function gather(upto) { ctx = { sc: {}, eq: [] }; for (const b of lines()) { if (b === upto) break; learn(b); } }

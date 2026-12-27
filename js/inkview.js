@@ -2,12 +2,13 @@
 import { h, $, $$, icon, btn, menu, popover, toast, dialog, sheet, uid, pick, closePop, clamp, dark, debounce, phone, coarse } from './util.js';
 import { notes, prefs, setPref, blobs, patchNote, put, search, readNote } from './store.js';
 import { Ink, PENS, PAPERS, TINTS, SIZES, SHAPES, inkColor, union, isDark } from './ink.js';
-import { loadMaths, evalLine, graph, tex, exprTex, mixed, GCOL, loadKatex, norm } from './maths.js';
+import { loadMaths, evalLine, graph, tex, exprTex, mixed, GCOL, loadKatex, norm, worth, solveOne, variables } from './maths.js';
 import { clean, hydrateMaths, rich, mdToHtml } from './md.js';
-import { readInk, readMaths, readSum, readError, onDevice, warm } from './read.js';
+import { readInk, readMaths, readSum, readError, onDevice, warm, prepare } from './read.js';
 import { checkLines } from './work.js';
 import { formatPop, liveMaths, answerMenu, stepsSheet, copy } from './text.js';
 
+const READS = 4; // raise when the maths reader changes: answers it gave before are worked out again
 export const SWATCH = ['ink', '#0A6CFF', '#E5352B', '#1F8F45', '#F2A100', '#8A46D6'];
 const DEF = { fountain: { c: 'ink', w: 2.2 }, ball: { c: '#0A6CFF', w: 1.8 }, pencil: { c: 'ink', w: 2.4 }, brush: { c: 'ink', w: 3 }, hi: { c: '#FFD60A', w: 18 }, eraser: { w: 22, whole: true }, lasso: { rect: false }, shape: { kind: 'line', c: 'ink', w: 2, ds: 0 }, text: { fs: 20, c: '' } };
 const HI = ['#FFD60A', '#7FE08A', '#7CC4FF', '#FF9ECb', '#D3B0FF', '#FFB067'];
@@ -36,18 +37,17 @@ function drawTool(t, c) {
 export class InkNote {
   constructor(host, id, api) { Object.assign(this, { host, id, api, G: new Map(), urls: new Map(), busy: 0 }); }
   async open() {
-    warm('maths');
     this.stage = h('div'); this.tray = h('div.tray.noink', { role: 'toolbar', 'aria-label': 'Drawing tools' }); this.selbar = h('div.selbar', { hidden: true }); this.chip = h('button.pagechip.noink', { type: 'button', onclick: () => this.pagesSheet() }); this.host.append(this.stage, this.chip, this.tray, this.selbar);
     const ink = this.ink = new Ink(this.stage, this.id, { renderObj: p => this.objects(p), renderPdf: (p, k, m) => this.api.pdf.page(p, k, m, () => ink.draw()) }); this.t = prefs.tool || 'fountain'; ink.getTool = t => t === 'pen' || PENS[t || this.t] ? { ...setOf(PENS[t] ? t : this.t), k: PENS[t] ? t : this.t } : setOf(t || this.t); ink.topPad = 64; this.setT(this.t);
     const on = (t, f) => ink.addEventListener(t, e => f(e.detail));
     on('history', () => this.api.history?.()); on('select', () => this.selection()); on('selmove', () => this.placeBar()); on('pages', () => this.pageChip()); on('frame', () => this.pageChip()); on('dirty', () => { this.changed = true; this.touch(); }); on('gesture', t => toast(t, { ms: 900 }));
-    on('pen', () => { if (!prefs.penSeen) { setPref({ penSeen: true }); toast('Pen detected. Your finger now scrolls, your pen writes.'); } });
+    on('pen', () => { if (!prefs.penSeen) { setPref({ penSeen: true }); toast('Pen detected. Your finger now scrolls, your pen writes. Hold its side button to erase.'); } });
     on('text', ({ pg, x, y, e }) => { const el = e.target.closest?.('.obj'); if (el) return this.activate(el); const id = ink.addObj(pg, { t: 'text', x, y: y - 16, w: Math.min(320, pg.w - x - 10), h: 36, fs: setOf('text').fs, html: '' }); this.activate($(`[data-o="${id}"]`, pg.el), true); });
     on('objtap', el => { const { pg, id, o } = this.of(el); if (!o) return; if (ink.tool === 'hand') { if (o.t !== 'img') this.activate(el); return; } ink.select(pg, [], [id]); }); on('emptytap', ({ e, pg, x, y }) => { if (clipboard) menu({ x: e.clientX, y: e.clientY }, [{ label: 'Paste', icon: 'copy', act: () => ink.paste(clipboard, pg, [x, y]) }]); });
     on('stroke', d => this.wrote(d)); on('ctx', e => menu({ x: e.clientX, y: e.clientY }, [clipboard && { label: 'Paste', icon: 'copy', act: () => { const [x, y] = ink.toWorld(e), p = ink.pageAt(x, y) || ink.current(); ink.paste(clipboard, p, [x - p.x, y - p.y]); } }, { label: 'Select everything on this page', icon: 'lasso', act: () => this.selectAll() }, { label: 'Undo', icon: 'undo', act: () => ink.undo() }]));
     this.stage.addEventListener('pointerdown', e => { if (this.active && !this.active.contains(e.target)) { this.deactivate(); if (this.t === 'text') e.stopImmediatePropagation(); } }, true);
     this.stage.addEventListener('dblclick', e => { const el = e.target.closest('.obj'); if (el) this.activate(el); });
-    await ink.load(); if (!ink.pages.length && !this.api.waiting?.()) this.first(); this.trayUi(); loadMaths(); this.thumbSoon = setTimeout(() => this.thumb(), 2500);
+    await ink.load(); if (!ink.pages.length && !this.api.waiting?.()) this.first(); this.trayUi(); setTimeout(() => { if (this.dead) return; loadMaths(); warm('maths'); }, 700); /* after the page has slid in */ this.thumbSoon = setTimeout(() => this.thumb(), 2500); setTimeout(() => this.dead || this.reanswer(), 1200);
   }
   first() { const n = notes.get(this.id), sz = n?.size || prefs.size || (phone() ? 'phone' : 'a4'); this.ink._ins({ ...this.ink.newPage({ size: sz }), size: sz, w: SIZES[sz][0], h: SIZES[sz][1], paper: n?.paper || prefs.paper || 'ruled', tint: prefs.tint || 'auto', o: 1, strokes: [], ver: 0, el: h('div.pgw') }); this.ink.fit(); }
   touch = debounce(() => { if (!this.dead) patchNote(this.id, {}); }, 1500);
@@ -124,13 +124,17 @@ export class InkNote {
   moreSel(a) { const S = this.ink.sel, k = S.s.length > 0; menu(a, [k && { label: 'Show the steps', icon: 'list', act: () => this.stepsSel() }, k && { label: 'Copy as LaTeX', icon: 'sum', act: () => this.latexSel() }, k && { label: 'Copy as text', icon: 'textread', act: () => this.convertSel(true) }, { label: 'Duplicate', icon: 'dup', act: () => { const c = this.ink.copySel(); this.ink.paste(c, S.pg, [(c.b[0] + c.b[2]) / 2 + 24, (c.b[1] + c.b[3]) / 2 + 24]); } }, { label: 'Cut', icon: 'copy', act: () => { clipboard = this.ink.copySel(); this.ink.deleteSel(); } }, { label: 'Save as image', icon: 'photo', act: async () => { const io = await import('./io.js'); io.save('Selection.png', await io.regionPng(this.ink, S.pg, S.b, this)); } }, S.o.length && { label: 'Bring to front', icon: 'dup', act: () => this.ink.edit(S.pg, p => { const o = { ...p.objs }; S.o.forEach(i => { const v = o[i]; delete o[i]; o[i] = v; }); p.objs = o; S.o.forEach(i => p.el.append($(`[data-o="${i}"]`, p.el))); }) }]); }
   async work(label, f, fail = readError) { this.busy++; const t = h('div.reading', { role: 'status' }, h('i'), label); this.host.append(t); try { return await f(t); } catch (e) { fail(e); } finally { this.busy--; t.remove(); } }
   snap(S) { return this.ink.snapshot(S.s, S.b); }
+  answers(p) { return new Map(Object.values(p.objs || {}).flatMap(o => o.t === 'ans' && o.eq ? o.eq.map(i => [i, o.latex + '=' + (o.tex || o.text.replace('∞', '\\infty ').replace('−', '-'))]) : [])); }
   counted(t, label) { return { onLine: (i, n) => { if (n > 1) t.lastChild.textContent = `${label}, line ${i} of ${n}`; } }; }
   async convertSel(only) {
-    const S = this.ink.sel; if (!S) return; const md = await this.work('Reading your writing', t => readInk(this.ink.lines({ strokes: S.s }), this.counted(t, 'Reading'))); if (md == null) return; if (!md) return toast('No writing found in the selection.'); if (only) return copy(md, 'Copied as text');
+    const S = this.ink.sel; if (!S) return; const md = await this.work('Reading your writing', t => readInk(this.ink.parts({ strokes: S.s }), { ...this.counted(t, 'Reading'), answers: this.answers(S.pg) })); if (md == null) return; if (!md) return toast('No writing found in the selection.'); if (only) return copy(md, 'Copied as text');
     const box = h('textarea.conv', { value: md, rows: Math.min(12, md.split('\n').length + 2), 'aria-label': 'Recognised text' }), prev = h('div'), show = () => prev.replaceChildren(rich(box.value)); box.oninput = show; show(); const place = del => { s.close(); const { pg } = S, hs = this.ink.lines({ strokes: S.s }), fs = clamp(Math.round((hs[0]?.h || 24) * .95), 14, 40); const long = Math.max(...box.value.split('\n').map(l => l.length)), w = clamp(Math.max(S.b[2] - S.b[0] + 40, Math.min(long * fs * .55 + 20, 460)), 160, Math.max(160, pg.w - S.b[0] - 6)); const o = { t: 'text', html: clean(mdToHtml(box.value)), fs, x: S.b[0], y: del ? S.b[1] - 4 : Math.min(pg.h - 60, S.b[3] + 14), w, h: 40 }; this.ink.clearSel(); if (del) { const id = 'o' + uid(7); const st = S.s; const objs = on => { pg.objs = { ...pg.objs }; on ? pg.objs[id] = { ...o, t0: Date.now() } : delete pg.objs[id]; this.objects(pg); this.ink.savePage(pg); }; this.ink.commit({ redo: () => { this.ink._rem(pg, st); objs(true); }, undo: () => { objs(false); this.ink._add(pg, st); } }); } else this.ink.addObj(pg, o); };
     const s = sheet({ title: 'Handwriting to text', body: h('div', {}, h('div.preview', {}, prev), h('label.lbl', {}, 'Edit before placing it', box), h('div.rowbtn', {}, h('button.pill.prime', { type: 'button', onclick: () => place(true) }, 'Replace handwriting'), h('button.pill', { type: 'button', onclick: () => place(false) }, 'Place below'), h('button.pill', { type: 'button', onclick: () => copy(box.value) }, 'Copy'))) });
   }
-  solveGiven(x, given = []) { const sc = {}, eq = []; for (const g of given) { const r = evalLine(g, sc, eq); if (r?.eq) eq.push(r.eq); } const r = evalLine(x, sc, eq); return r?.text ? r : null; }
+  solveGiven(x, given = []) {
+    if (/^[a-z]$/i.test(x)) { const g = given.filter(g => { const v = [...variables(g)]; return v.length === 1 && v[0] === x; }).at(-1), r = g && solveOne(norm(g), x), cut = t => t.replaceAll(x + ' = ', ''); if (r?.text) return { ...r, text: cut(r.text), tex: cut(r.tex) }; } // the nearest equation above settles it
+    const sc = {}, eq = []; for (const g of new Set(given)) { const r = evalLine(g, sc, eq); if (r?.eq) eq.push(r.eq); } const r = evalLine(x, sc, eq); return r?.text && worth(x, r) ? r : null;
+  }
   async problem() { // {latex, expr[], kind, S} from the selection, or nothing after saying why
     const S = this.ink.sel; if (!S) return; await loadMaths(); const L = await this.work('Reading the maths', () => readMaths(this.ink.lines({ strokes: S.s }))); if (!L) return; const M = L.filter(l => !l.words); if (!M.length) return toast('No maths found in that selection. Try selecting just the expression.');
     const expr = M.map(l => (l.expr || '').replace(/=$/, '')).filter(Boolean), eq = expr.filter(e => /(?<![<>])=/.test(e)); return { S, latex: M.map(l => l.latex).join(' \\\\ '), expr, kind: eq.length > 1 ? 'system' : /^(y|[fgh]\(x\))=/.test(expr[0] || '') && expr.length === 1 ? 'function' : eq.length ? 'equation' : 'expression' };
@@ -148,15 +152,26 @@ export class InkNote {
 
   /* ---------- live answers and checking ---------- */
   wrote({ pg, s }) {
-    this.clearMarks(pg, s); if (this.autoCheck) this.checkSoon(pg, s); if (prefs.liveMath === false) return; clearTimeout(this.eqT); const e = this.ink.equalsAt(pg, s); if (e) this.eqT = setTimeout(() => this.live(pg, e), 700); // writing on past the "=" cancels it: that was an equation, not a question
+    this.clearMarks(pg, s); if (this.autoCheck) this.checkSoon(pg, s); if (prefs.liveMath === false) return; clearTimeout(this.eqT); let e = null; const y = (s.b[1] + s.b[3]) / 2;
+    for (const [k, o] of Object.entries(pg.objs)) { // writing over an answer, or changing the sum in front of it
+      if (o.t !== 'ans' || o.c === undefined || Math.abs(y - o.c) > o.hh * .9) continue; const past = s.b[0] > o.x - 6 && s.b[0] < o.x + o.hh * 5, sum = !past && s.b[0] > o.l - o.hh * 1.5 && s.b[0] < o.x; if (!past && !sum) continue;
+      delete pg.objs[k]; this.objects(pg); this.ink.savePage(pg); if (sum) { const t = pg.strokes.find(x => x.id === o.eq[0]); e = t && this.ink.equalsAt(pg, t); }
+    }
+    e = this.ink.equalsAt(pg, s) || e; if (e) this.eqT = setTimeout(() => this.live(pg, e), 700); // writing on past the "=" cancels it: that was an equation, not a question
   }
-  async live(pg, e) {
-    const near = { b: [e.eq[2] + 4, e.eq[1] - e.h * .4] }, tmp = h('div.obj.o-ans.wait', { style: { left: near.b[0] + 'px', top: near.b[1] + 'px', fontSize: e.h + 'px' } }, h('i'), h('i'), h('i')); pg.el.append(tmp);
+  async live(pg, e, again) {
+    const fs = clamp(Math.max(e.h, (e.b[3] - e.b[1]) * .5) * 1.1, 14, 90), c = (e.eq[1] + e.eq[3]) / 2, x = e.eq[2] + e.h * .22, y = c - fs * .56, ids = [...e.ids, ...e.strokes.map(x => x.id).filter(i => !e.ids.includes(i))]; const tmp = h('div.obj.o-ans.wait', { style: { left: x + 'px', top: y + 'px', fontSize: fs + 'px' } }, h('i'), h('i'), h('i')); if (e.sure && !again) pg.el.append(tmp);
     try {
-      const above = pg.strokes.filter(x => x.k !== 'hi' && x.b[3] < e.b[1] + e.h * .3 && x.b[1] > e.b[1] - 900 && !e.strokes.includes(x)), tail = new Set(e.ids); await loadMaths();
-      const r = await readSum(e.strokes.filter(x => !tail.has(x.id)), this.ink.lines({ strokes: above })), given = r?.given || [], out = r && this.solveGiven(r.expr, given); if (!out || !pg.strokes.some(x => x.id === e.ids[0])) return;
-      this.ink.edit(pg, p => { p.objs = { ...p.objs, ['o' + uid(7)]: { t: 'ans', x: near.b[0], y: near.b[1], fs: e.h * 1.15, h: e.h * 1.4, w: 0, x0: r.expr, latex: r.latex, given, text: out.text, tex: out.tex || '', eq: e.ids } }; });
+      const above = pg.strokes.filter(x => x.b[3] < e.b[1] + e.h * .3 && x.b[1] > e.b[1] - 900 && !e.strokes.includes(x)); await loadMaths();
+      const r = await readSum(e.strokes, this.ink.lines({ strokes: above }), e.tail, e.sure), given = r?.given || [], out = r && this.solveGiven(r.expr, given); if (!out || !ids.every(i => pg.strokes.some(x => x.id === i))) return;
+      const o = { t: 'ans', x, y, fs, h: e.h * 1.4, w: 0, c, hh: e.h, l: e.b[0], r: READS, x0: r.expr, latex: r.latex, given, text: out.text, tex: /\\(frac|sqrt|pi|int|pm|begin)|\^/.test(out.tex || '') ? out.tex : '', eq: ids }, k = 'o' + uid(7);
+      if (again) { pg.objs = { ...pg.objs, [k]: o }; this.objects(pg); this.ink.savePage(pg); } else this.ink.edit(pg, p => { p.objs = { ...p.objs, [k]: o }; });
     } catch (x) { readError(x, true); } finally { tmp.remove(); }
+  }
+  /** Answers from an earlier, weaker reader are worked out again, once. */
+  async reanswer() {
+    const old = o => o.t === 'ans' && o.r !== READS, P = this.ink.pages.filter(p => Object.values(p.objs || {}).some(old)); if (!P.length || prefs.liveMath === false || !onDevice()) return; try { await prepare('maths'); } catch { return; }
+    for (const pg of P) { const E = this.ink.lines(pg).map(l => l.s.reduce((a, b) => b.b[2] > a.b[2] ? b : a)).map(s => this.ink.equalsAt(pg, s)).filter(Boolean); pg.objs = Object.fromEntries(Object.entries(pg.objs).filter(([, o]) => !old(o))); this.objects(pg); this.ink.savePage(pg); for (const e of E) { if (this.dead) return; await this.live(pg, e, true); } }
   }
   clearMarks(pg, s) { $$('.mark', pg.el).forEach(m => { if (!s || (s.b[3] > m.b[1] && s.b[1] < m.b[3])) m.remove(); }); }
   checkSoon(pg, s) { clearTimeout(this.ckT); const L = this.ink.lines(pg), me = L.findIndex(l => l.s.includes(s)); if (me > 0 && L[me].s.length === 1 && me === L.length - 1) this.check(pg, true); else this.ckT = setTimeout(() => this.check(pg, true), 6000); }
@@ -169,8 +184,8 @@ export class InkNote {
 
   /* ---------- whole pages ---------- */
   async readAll(P = this.ink.pages, t) { // remembers each page's reading until its ink changes
-    const old = search.get(this.id)?.pg || {}, sig = p => p.strokes.length + ':' + (p.strokes.at(-1)?.t || 0), out = {}; const todo = []; for (const p of this.ink.pages) { const o = old[p.id]; if (o && o[0] === sig(p)) out[p.id] = o; else if (o && !p.strokes.length) continue; else if (P.includes(p) && p.strokes.length) todo.push(p); else if (o) out[p.id] = o; }
-    for (const p of todo) out[p.id] = [sig(p), await readInk(this.ink.lines(p), t ? this.counted(t, todo.length > 1 ? `Page ${this.ink.pages.indexOf(p) + 1}` : 'Reading') : {})];
+    const old = search.get(this.id)?.pg || {}, sig = p => READS + ':' + p.strokes.length + ':' + (p.strokes.at(-1)?.t || 0) + ':' + Object.values(p.objs || {}).filter(o => o.t === 'ans').length, out = {}; const todo = []; for (const p of this.ink.pages) { const o = old[p.id]; if (o && o[0] === sig(p)) out[p.id] = o; else if (o && !p.strokes.length) continue; else if (P.includes(p) && p.strokes.length) todo.push(p); else if (o) out[p.id] = o; }
+    for (const p of todo) out[p.id] = [sig(p), await readInk(this.ink.parts(p), { ...(t && this.counted(t, todo.length > 1 ? `Page ${this.ink.pages.indexOf(p) + 1}` : 'Reading')), answers: this.answers(p) })];
     const typed = this.ink.pages.flatMap(p => Object.values(p.objs || {}).filter(o => o.html).map(o => { const d = h('div'); d.innerHTML = clean(o.html); return d.textContent; })).join('\n'), pdf = search.get(this.id)?.pdf || ''; const read = this.ink.pages.map(p => out[p.id]?.[1]).filter(Boolean).join('\n\n');
     if (!notes.get(this.id)?.locked) await put('search/' + this.id, { t: (read + '\n' + typed + '\n' + pdf).slice(0, 90000), pg: out, pdf }); const first = read.replace(/[#*$_]/g, '').split('\n').map(s => s.trim()).find(s => s && !/^\[/.test(s)); const n = notes.get(this.id); if (n && !n.locked) patchNote(this.id, { pre: read.replace(/[#*$]/g, '').slice(0, 160).replace(/\s+/g, ' '), ...(!n.title && first ? { title: first.slice(0, 60), autoTitle: true } : {}) }, false); return read;
   }

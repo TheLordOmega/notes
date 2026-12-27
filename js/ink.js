@@ -2,7 +2,8 @@
 import { getStroke } from '../vendor/perfect-freehand.js';
 import { h, uid, clamp, debounce, dark } from './util.js';
 import { put, del, watchNote, DEVICE, prefs } from './store.js';
-import { rows } from './rows.js';
+import { rows, layout } from './rows.js';
+import { pace } from './glass.js';
 export { rows };
 
 /* ---------- compact stroke encoding: zig-zag deltas, 5 bits a character ---------- */
@@ -196,8 +197,11 @@ export class Ink extends EventTarget {
     const ptr = e => { const r = H.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const stop = () => { cancelAnimationFrame(fling); fling = 0; };
     const pinch0 = () => { const P = [...T.values()].slice(0, 2); g = { d: P[1] ? Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]) : 0, c: P[1] ? [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2] : P[0].slice(), z: this.cam.z, n: P.length }; };
+    /* Android drops the side button from the events of a pen that touches the screen, and reports it as a plain press while the pen hovers. So what the hovering pen last said decides whether the stroke erases. */
+    const side = (e, on) => { if (this.side && !on && !this.act && this.tool !== 'eraser') this.live(); this.side = on; this.sideAt = e.timeStamp; if (on && !this.act) this.ring(e); };
     H.addEventListener('pointerdown', e => {
       if (e.target.closest('.obj:not(.cover), .addpage, .selbar, .hnd, .noink')) return;
+      if (e.pointerType === 'pen' && !e.pressure) return side(e, true); // a click of the side button in the air
       stop(); const p = ptr(e); if (e.pointerType === 'pen') { this.penAt = e.timeStamp; this.fire('pen'); }
       if (document.activeElement?.isContentEditable) document.activeElement.blur();
       if (e.pointerType === 'touch') {
@@ -210,9 +214,10 @@ export class Ink extends EventTarget {
       else if (e.button === 2 && e.pointerType === 'mouse') return;
       if (this.locked) return;
       e.preventDefault(); H.setPointerCapture(e.pointerId); this.pid = e.pointerId; this.penDown = e.pointerType === 'pen';
-      this.begin(e, e.pointerType === 'pen' && (e.buttons & 32 || e.button === 5 || e.buttons & 2) ? 'eraser' : null);
+      this.begin(e, e.pointerType === 'pen' && (e.buttons & 34 || e.button === 5 || this.side && e.timeStamp - this.sideAt < 2000) ? 'eraser' : null);
     });
     H.addEventListener('pointermove', e => {
+      if (e.pointerType === 'pen' && !e.pressure && e.pointerId !== this.pid) { this.hoverAt = e.timeStamp; side(e, (e.buttons & 35) > 0); }
       if (T.has(e.pointerId)) {
         const p = ptr(e), was = T.get(e.pointerId); T.set(e.pointerId, p); if (tap) tap.moved = Math.max(tap.moved, tap.moved + Math.hypot(p[0] - was[0], p[1] - was[1]));
         if (g) { const P = [...T.values()].slice(0, 2); if (P.length !== g.n) { pinch0(); return; } const c = P[1] ? [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2] : P[0]; const dx = c[0] - g.c[0], dy = c[1] - g.c[1]; this.cam.x -= dx / this.cam.z; this.cam.y -= dy / this.cam.z; g.c = c.slice(); const dt = Math.max(1, e.timeStamp - (g.t || e.timeStamp - 16)); g.t = e.timeStamp; vel = [vel[0] * .6 + dx / dt * .4, vel[1] * .6 + dy / dt * .4]; if (P[1]) { const D = Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]); if (g.d > 20) this.zoomAt(g.z * D / g.d, c[0], c[1]); } this.clampCam(); this.draw(); this.settle(); return; }
@@ -231,7 +236,7 @@ export class Ink extends EventTarget {
     };
     H.addEventListener('pointerup', up); H.addEventListener('pointercancel', up);
     H.addEventListener('pointerleave', () => { if (!this.act) this.live(); });
-    H.addEventListener('contextmenu', e => { if (!e.target.closest('[contenteditable]')) { e.preventDefault(); if (e.pointerType === 'mouse' || !e.pointerType) this.fire('ctx', e); } });
+    H.addEventListener('contextmenu', e => { if (!e.target.closest('[contenteditable]')) { e.preventDefault(); if (e.timeStamp - (this.hoverAt || -1e9) < 1000) return side(e, true); if (e.pointerType === 'mouse' || !e.pointerType) this.fire('ctx', e); } });
     H.addEventListener('wheel', e => { if (e.target.closest('.graph')) return; e.preventDefault(); stop(); const p = ptr(e), m = e.deltaMode ? 24 : 1; if (e.ctrlKey || e.metaKey) this.zoomAt(this.cam.z * Math.exp(-clamp(e.deltaY * m, -60, 60) * .008), ...p); else { this.cam.x += (e.shiftKey ? e.deltaY : e.deltaX) * m / this.cam.z; this.cam.y += (e.shiftKey ? 0 : e.deltaY) * m / this.cam.z; this.clampCam(); this.draw(); this.settle(); } }, { passive: false });
     this.onKey = e => { if (e.code === 'Space' && !e.target.closest?.('input,textarea,[contenteditable]')) { this.space = e.type === 'keydown'; H.classList.toggle('grab', this.space); if (e.type === 'keydown') e.preventDefault(); } };
     addEventListener('keydown', this.onKey); addEventListener('keyup', this.onKey);
@@ -264,7 +269,7 @@ export class Ink extends EventTarget {
     if (a.t === 'move') { a.dx = x - a.x; a.dy = y - a.y; this.liveSel([1, 0, 0, 1, a.dx, a.dy]); }
     if (a.t === 'scale') { const b = this.sel.b, q = this.sel.pg; const s = clamp(Math.max((x - q.x - b[0]) / (b[2] - b[0]), (y - q.y - b[1]) / (b[3] - b[1])), .1, 12); a.s = s; this.liveSel([s, 0, 0, s, b[0] * (1 - s), b[1] * (1 - s)]); }
   }
-  liveStroke() { if (this.liveRaf) return; this.liveRaf = requestAnimationFrame(() => { this.liveRaf = 0; const a = this.act; if (a?.t !== 'pen') return; const s = a.snapped || a.s; if (!a.snapped) s.path = null; this.live((c, k, on) => { on(a.pg); c.beginPath(); c.rect(0, 0, a.pg.w, a.pg.h); c.save(); c.clip(); paint(c, s, isDark(a.pg)); c.restore(); }); }); }
+  liveStroke() { if (this.liveRaf) return; this.liveRaf = requestAnimationFrame(t => { this.liveRaf = 0; pace(t); const a = this.act; if (a?.t !== 'pen') return; const s = a.snapped || a.s; if (!a.snapped) s.path = null; this.live((c, k, on) => { on(a.pg); c.beginPath(); c.rect(0, 0, a.pg.w, a.pg.h); c.save(); c.clip(); paint(c, s, isDark(a.pg)); c.restore(); }); }); }
   ring(e) { const [x, y] = this.toWorld(e), r = this.getTool('eraser').w / 2; this.live((c, k, on) => { on(); c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = 'rgba(142,142,147,.18)'; c.fill(); c.lineWidth = 1.2 / this.cam.z; c.strokeStyle = 'rgba(142,142,147,.9)'; c.stroke(); }); }
   rub(p) {
     const a = this.act, q = a.last; a.last = p; const box = bbox([p, q], a.r + 2);
@@ -339,14 +344,18 @@ export class Ink extends EventTarget {
   }
   /** Group a page's ink into written lines, top to bottom. */
   lines(pg) { return rows(pg.strokes); }
-  /** After an equals sign: the strokes of the expression to its left, or null. */
+  /** The page as it reads: lines, and tables with an upright line. */
+  parts(pg) { return layout(pg.strokes); }
+  /** After what may be an equals sign: the strokes of the expression it ends, or null. `sure` when it is two plain lines. */
   equalsAt(pg, s) {
-    const all = pg.strokes.filter(x => x.k !== 'hi'), i = all.indexOf(s), t = all[i - 1]; if (!t || s.t - t.t > 2500) return null; const flat = x => x.b[2] - x.b[0] - 2 * x.w > 2.2 * Math.max(3, x.b[3] - x.b[1] - 2 * x.w); if (!flat(s) || !flat(t)) return null;
-    const ws = s.b[2] - s.b[0], wt = t.b[2] - t.b[0], gap = Math.abs((s.b[1] + s.b[3]) / 2 - (t.b[1] + t.b[3]) / 2); if (Math.min(ws, wt) / Math.max(ws, wt) < .5 || gap < 2.5 || gap > Math.max(ws, wt) * 1.1 || Math.min(s.b[2], t.b[2]) - Math.max(s.b[0], t.b[0]) < .5 * Math.min(ws, wt)) return null;
-    const eq = union([s.b, t.b]), rest = all.filter(x => x !== s && x !== t), near = rest.filter(x => x.b[2] < eq[2] && x.b[2] > eq[0] - 260 && x.b[1] < eq[3] + 30 && x.b[3] > eq[1] - 30); if (!near.length) return null;
-    const hs = near.map(x => x.b[3] - x.b[1]).sort((a, b) => a - b), H = Math.max(16, hs[Math.floor(hs.length * .7)]); const got = new Set([s, t]); let front = [{ b: [eq[0], eq[1] - H * .15, eq[2], eq[3] + H * .15] }];
+    const all = pg.strokes.filter(x => x.k !== 'hi' && x.k !== 'shape'), wide = x => x.b[2] - x.b[0] - x.w, tall = x => Math.max(0, x.b[3] - x.b[1] - x.w), ov = (x, y) => Math.min(x.b[2], y.b[2]) - Math.max(x.b[0], y.b[0]); if (wide(s) < 1.15 * tall(s) || wide(s) < 5) return null;
+    const mate = x => x !== s && wide(x) > 1.1 * tall(x) && Math.min(wide(x), wide(s)) > .4 * Math.max(wide(x), wide(s)) && ov(x, s) > .3 * Math.min(wide(x), wide(s)) && Math.abs(x.b[1] + x.b[3] - s.b[1] - s.b[3]) / 2 < Math.max(wide(x), wide(s)) * 1.1;
+    const tail = [s, ...all.filter(mate)], flat = x => wide(x) > 2.2 * Math.max(3, tall(x)), sure = tail.slice(1).some(t => flat(s) && flat(t) && Math.abs(s.b[1] + s.b[3] - t.b[1] - t.b[3]) > 5);
+    const eq = union(tail.map(x => x.b)), rest = all.filter(x => !tail.includes(x)), near = rest.filter(x => x.b[2] < eq[2] && x.b[2] > eq[0] - 260 && x.b[1] < eq[3] + 30 && x.b[3] > eq[1] - 30); if (!near.length) return null;
+    const hs = near.map(x => x.b[3] - x.b[1]).sort((a, b) => a - b), H = Math.max(16, hs[Math.floor(hs.length * .7)]); if (rest.some(x => x.b[0] > eq[2] - 2 && x.b[0] < eq[2] + H * 2 && (x.b[1] + x.b[3]) / 2 > eq[1] - H * .7 && (x.b[1] + x.b[3]) / 2 < eq[3] + H * .7)) return null; // something already follows it
+    const got = new Set(tail); let front = [{ b: [eq[0], eq[1] - H * .15, eq[2], eq[3] + H * .15] }];
     while (front.length) { const next = []; for (const x of rest) if (!got.has(x) && x.b[0] < eq[0] + 4 && front.some(f => Math.max(f.b[0] - x.b[2], x.b[0] - f.b[2]) < H * 1.5 && Math.max(f.b[1] - x.b[3], x.b[1] - f.b[3]) < H * .22)) { got.add(x); next.push(x); } front = next; }
-    if (got.size < 3) return null; const strokes = [...got]; return { eq, ids: [s.id, t.id], strokes, b: union(strokes.map(x => x.b)), h: H };
+    if (got.size <= tail.length) return null; const strokes = [...got]; return { eq, tail, sure, ids: tail.map(x => x.id), strokes, b: union(strokes.map(x => x.b)), h: H };
   }
   thumb(w = 220) { const p = this.pages[0]; if (!p || p.bg && !p.pdf) return ''; // a PDF page that is not drawn yet keeps its old thumbnail
     const cv = document.createElement('canvas'), k = w / p.w; cv.width = w; cv.height = Math.min(Math.round(p.h * k), Math.round(w * 1.3)); const c = cv.getContext('2d'); c.scale(k, k); c.fillStyle = p.tint === 'dark' ? '#1C1C1E' : p.bg ? '#fff' : (TINTS.find(t => t[0] === p.tint) || TINTS[0])[2]; c.fillRect(0, 0, p.w, p.h); if (p.pdf) c.drawImage(p.pdf.cv, 0, 0, p.w, p.h); for (const s of p.strokes) paint(c, s, p.tint === 'dark'); return cv.toDataURL('image/webp', .5); }

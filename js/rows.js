@@ -21,9 +21,40 @@ export function features(a, b, H) {
     cl(ov(A, B) / thin, -1, 1), Math.log(a.s.length), Math.log(b.s.length), fit(barA, B), fit(barB, A), +na.some(s => tall(s.b)), +nb.some(s => tall(s.b)), cl(wide / H / 10, 0, 3)];
 }
 const score = x => { let v = x.map((q, i) => (q - W.m[i]) / W.s[i]); W.l.forEach(([w, b], k) => { v = w.map((r, i) => r.reduce((s, q, j) => s + q * v[j], b[i])); if (k < W.l.length - 1) v = v.map(Math.tanh); }); return v[0]; };
-/** Written lines, top to bottom: [{s: strokes, b: box, h: usual stroke height}]. */
+const W_ = b => b[2] - b[0], H_ = b => b[3] - b[1], usual = S => { const h = S.map(s => H_(s.b)).filter(v => v > 5).sort((a, b) => a - b); return h[h.length >> 1] || 20; };
+/** How far a stroke strays from the straight line between its ends, as a share of its length. */
+const bend = s => { const [a, z] = [s.pts[0], s.pts.at(-1)], L = Math.hypot(z[0] - a[0], z[1] - a[1]) || 1; return Math.max(...s.pts.map(p => Math.abs((z[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (z[1] - a[1])) / L)) / L; };
+const shut = s => Math.hypot(s.pts[0][0] - s.pts.at(-1)[0], s.pts[0][1] - s.pts.at(-1)[1]) < .3 * Math.max(W_(s.b), H_(s.b)), inside = (x, s) => { const cx = (x.b[0] + x.b[2]) / 2, cy = (x.b[1] + x.b[3]) / 2; return cx > s.b[0] && cx < s.b[2] && cy > s.b[1] && cy < s.b[3]; };
+const flat = (s, H) => W_(s.b) > 3 * H && H_(s.b) < Math.min(.22 * W_(s.b), Math.max(1.1 * H, .08 * W_(s.b))) && bend(s) < .12;
+/** Ink that is writing: highlighter, shapes, big drawings and long upright lines are left out. */
+export function writing(strokes) {
+  const S = strokes.filter(s => s.k !== 'hi'), H = usual(S.filter(s => s.k !== 'shape'));
+  return S.filter(s => s.k === 'shape' ? s.pts.length === 2 && W_(s.b) > 4 * H_(s.b) : flat(s, H) || !(H_(s.b) > 3.2 * H && (shut(s) && W_(s.b) > .5 * H_(s.b) || W_(s.b) > 1.3 * H_(s.b)) && S.filter(x => x !== s && inside(x, s)).length < 2) && !(H_(s.b) > 3 * H && bend(s) < .035));
+}
+/** Written lines, top to bottom: [{s: strokes, b: box, h: usual stroke height, under: true when it is underlined}]. */
 export function rows(strokes, joins = score) {
-  const S = strokes.filter(s => s.k !== 'hi'); if (!S.length) return []; const { L, H } = bands(S);
+  const S = writing(strokes); if (!S.length) return []; const H = usual(S);
+  const L = group(S, joins); for (const l of L) { // a long rule with everything above it underlines the line
+    const u = l.s.find(s => flat(s, H) && l.s.length > 4 && l.s.every(x => x === s || (x.b[1] + x.b[3]) / 2 < s.b[3] && x.b[1] < s.b[1])); if (u && W_(u.b) > .6 * W_(l.b)) { l.s = l.s.filter(s => s !== u); l.b = union(l.s.map(s => s.b)); l.under = true; }
+  }
+  return L;
+}
+/** The page in reading order: written lines, and tables drawn with an upright line: {cells: rows of columns of lines, b}. */
+export function layout(strokes) {
+  const S = strokes.filter(s => s.k !== 'hi'), T = writing(S), H = usual(T), mid = s => (s.b[1] + s.b[3]) / 2, cx = s => (s.b[0] + s.b[2]) / 2, out = []; let left = T;
+  const V = S.filter(s => H_(s.b) > 4 * H && W_(s.b) < .14 * H_(s.b) && bend(s) < .1).filter(v => { const n = T.filter(s => s !== v && mid(s) > v.b[1] - H * .3 && mid(s) < v.b[3] && !flat(s, H)); return n.filter(s => s.b[2] < cx(v) + H * .3).length > 1 && n.filter(s => s.b[0] > cx(v) - H * .3).length > 1; }).sort((a, b) => a.b[1] - b.b[1]);
+  while (V.length) {
+    const g = [V.shift()]; let top = g[0].b[1], end = g[0].b[3]; for (let i = 0; i < V.length;) if (V[i].b[1] < end) { end = Math.max(end, V[i].b[3]); g.push(V.splice(i, 1)[0]); } else i++;
+    g.sort((a, b) => cx(a) - cx(b)); const all = left.filter(s => !g.includes(s) && mid(s) > top - H * .3 && mid(s) < end), R = all.filter(s => flat(s, H) && g.some(v => s.b[0] < cx(v) && s.b[2] > cx(v))).sort((a, b) => mid(a) - mid(b)), body = all.filter(s => !R.includes(s));
+    left = left.filter(s => !all.includes(s) && !g.includes(s)); const col = s => g.filter(v => cx(v) < cx(s)).length, row = s => R.filter(r => (r.b[1] + r.b[3]) / 2 < Math.min(mid(s), s.b[1] + H * .5)).length; let cells = [];
+    for (const s of body) (((cells[row(s)] ||= [])[col(s)]) ||= []).push(s); cells = cells.filter(Boolean).map(r => Array.from({ length: g.length + 1 }, (_, i) => rows(r[i] || [])));
+    if (R.length < 2) { const h = R.length ? [cells.shift()] : [], n = Math.max(0, ...(cells[0] || []).map(c => c.length)); cells = [...h, ...Array.from({ length: n }, (_, i) => cells[0].map(c => c[i] ? [c[i]] : []))]; } // no lines between the rows: the written lines are the rows
+    if (cells.length) out.push({ cells, b: union(all.map(s => s.b)) });
+  }
+  return [...rows(left), ...out].sort((a, b) => a.b[1] - b.b[1]);
+}
+function group(S, joins) {
+  if (!S.length) return []; const { L, H } = bands(S);
   for (; L.length > 1;) {
     let k = -1, m = 0; for (let i = 0; i + 1 < L.length; i++) { const v = joins(features(L[i], L[i + 1], H), L[i], L[i + 1]); if (v > m) { m = v; k = i; } }
     if (k < 0) break; const b = L.splice(k + 1, 1)[0]; L[k] = { s: [...L[k].s, ...b.s], b: union([L[k].b, b.b]) };

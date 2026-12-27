@@ -86,7 +86,7 @@ export function popover(anchor, content, { cls = '', onclose } = {}) {
   function close() {
     if (openPop !== close) return;
     openPop = null; shade.remove(); el.classList.remove('in'); el.classList.add('out');
-    setTimeout(() => el.remove(), 140); onclose?.();
+    setTimeout(() => el.remove(), 170); onclose?.();
     if (el.contains(document.activeElement)) back?.focus?.({ preventScroll: true });
   }
   openPop = close;
@@ -119,7 +119,7 @@ export function sheet({ title, body, right, left, cls = '', onclose, wide }) {
   const shade = h('div.shade', { onclick: e => e.target === shade && close() }, card);
   layer().append(shade); requestAnimationFrame(() => { shade.classList.add('in'); card.focus({ preventScroll: true }); });
   let done = false;
-  function close() { if (done) return; done = true; stack.splice(stack.indexOf(close), 1); shade.classList.remove('in'); card.style.transform = ''; setTimeout(() => shade.remove(), 260); onclose?.(); back?.focus?.({ preventScroll: true }); }
+  function close() { if (done) return; done = true; stack.splice(stack.indexOf(close), 1); shade.classList.remove('in'); card.style.transform = ''; setTimeout(() => shade.remove(), 310); onclose?.(); back?.focus?.({ preventScroll: true }); }
   stack.push(close);
   const g = $('.grab', card); let y0 = null, dy = 0, t0 = 0;
   const drag = [g, $('header', card)];

@@ -140,6 +140,9 @@ export function operate(op, src, v = 'x') {
     return { text: pretty(t), sym: t, tex: tidy(r) + (op === 'integrate' ? ' + C' : '') };
   } catch { return null; }
 }
+/** False when an answer only repeats the question, as for 3x + 5 =. */
+const bare = s => s.replace(/[\s*·]/g, '');
+export const worth = (e, r) => typeof r.value === 'number' || r.roots?.length > 0 || !/^[a-z]\w*$/i.test(r.text) && /\d|\[/.test(r.text) && !/[a-z]/i.test(r.text.replace(/\b(pi|sqrt|e|i)\b/g, '')) || /\b[a-z]{3,}\(/i.test(e) || /\(/.test(e) && bare(r.text).length < bare(e).length || r.value?.units;
 export const parses = s => { try { const p = splitEq(norm(s)); p.forEach(x => M.parse(x)); return true; } catch { return false; } };
 
 /* ---------- graphs ---------- */

@@ -48,14 +48,18 @@ export function feats(strokes) {
   for (const s of strokes) { const P = s.map(p => [(p[0] - ox) / u, (p[1] - oy) / u]), c = [0]; for (let i = 1; i < P.length; i++) c.push(c[i - 1] + dist(P[i], P[i - 1])); const L = c.at(-1), n = Math.max(2, Math.floor(L / sp) + 1); let j = 0; for (let k = 0; k < n; k++) { const d = L * k / (n - 1); while (j < P.length - 2 && c[j + 1] < d) j++; const a = P[j], b = P[j + 1] || a, w = c[j + 1] > c[j] ? Math.min(1, (d - c[j]) / (c[j + 1] - c[j])) : 0; out.push(a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, k === 0 ? 1 : 0, k === n - 1 ? 1 : 0); } }
   while (out.length % 16) out.push(0, 0, 0, 0); return Float32Array.from(out);
 }
-async function maths(S, strokes) {
+/** What a sum can be made of. Everything else (hats, script letters, arrows) is left out when the line is known to be a sum. */
+const SUM = /^([\w(){}[\]=+\-,.|/*!&]|\}\{|\^\{|\\\\|<\/s>|\\(frac|sqrt|int|sum|pi|theta|infty|cdot|times|div|rightarrow|begin\{matrix\}|end\{matrix\}|%))$/, LOW = /\\int|\\sum|log|lim/;
+async function maths(S, strokes, sum) {
+  const W = sum ? 4 : 2, no = sum ? S.no ??= S.vocab.flatMap((t, i) => SUM.test(t) ? [] : [i]) : []; // readings kept side by side; symbols ruled out
   const x = feats(strokes), h = (await S.enc.run({ x: F(x, [1, x.length / 4, 4]) })).h; let beams = [{ y: [1], lp: 0 }]; const done = [];
-  for (let k = 0; k < 90 && beams.length; k++) { // two readings are kept side by side, the likelier one wins
-    const next = []; for (const b of beams) { const l = (await S.dec.run({ y: I(b.y), h })).logits.data; let m = -1e9; for (const v of l) if (v > m) m = v; let z = 0; for (const v of l) z += Math.exp(v - m); const lz = m + Math.log(z); const c = []; for (let j = 0; j < l.length; j++) if (l[j] > m - 5) c.push([j, l[j] - lz]); c.sort((a, b) => b[1] - a[1]); for (const [j, p] of c.slice(0, 2)) (j === 2 ? done : next).push({ y: [...b.y, j], lp: b.lp + p }); }
-    next.sort((a, b) => b.lp - a.lp); beams = next.slice(0, 2); if (k > 9 && !done.length && beams[0]?.lp / (k + 1) < -1.1) break; /* lost: not maths */ done.sort((a, b) => b.lp / b.y.length - a.lp / a.y.length); if (done.length && (!beams.length || done[0].lp >= beams[0].lp)) break;
+  for (let k = 0; k < 90 && beams.length; k++) {
+    const next = []; for (const b of beams) { const l = (await S.dec.run({ y: I(b.y), h })).logits.data; for (const j of no) if (S.vocab[j] !== '_{' || !LOW.test(b.y.map(t => S.vocab[t]).join(''))) l[j] = -1e9; let m = -1e9; for (const v of l) if (v > m) m = v; let z = 0; for (const v of l) z += Math.exp(v - m); const lz = m + Math.log(z); const c = []; for (let j = 0; j < l.length; j++) if (l[j] > m - 5) c.push([j, l[j] - lz]); c.sort((a, b) => b[1] - a[1]); for (const [j, p] of c.slice(0, W)) (j === 2 ? done : next).push({ y: [...b.y, j], lp: b.lp + p }); }
+    next.sort((a, b) => b.lp - a.lp); beams = next.slice(0, W); if (k > 9 && !done.length && beams[0]?.lp / (k + 1) < -1.1) break; /* lost: not maths */ done.sort((a, b) => b.lp / b.y.length - a.lp / a.y.length); if (done.length && (!beams.length || done[0].lp >= beams[0].lp + (sum ? 2.5 : 0))) break;
   }
-  const b = done[0] || beams[0]; return { prose: b.y[1] === 3, latex: b.y.slice(1).filter(t => t !== 2).map(t => S.vocab[t]).map(t => /^\\[a-zA-Z]+$/.test(t) ? t + ' ' : t).join('').trim(), conf: done.length ? b.lp / (b.y.length - 1) : -9 };
+  const show = b => ({ prose: b.y[1] === 3, latex: b.y.slice(1).filter(t => t !== 2).map(t => S.vocab[t]).map(t => /^\\[a-zA-Z]+$/.test(t) ? t + ' ' : t).join('').trim(), conf: done.length ? b.lp / (b.y.length - 1) : -9 });
+  return { ...show(done[0] || beams[0]), ...(sum && { others: done.slice(1, 8).map(show) }) };
 }
 
 let chain = Promise.resolve();
-self.onmessage = ({ data: d }) => { chain = chain.then(async () => { try { const S = await load(d.set, d.files, d.runtime); postMessage({ id: d.id, r: d.op === 'load' ? true : d.set === 'words' ? await words(S, d.px, d.max) : await maths(S, d.strokes) }); } catch (e) { postMessage({ id: d.id, error: String(e?.message || e) }); } }); };
+self.onmessage = ({ data: d }) => { chain = chain.then(async () => { try { const S = await load(d.set, d.files, d.runtime); postMessage({ id: d.id, r: d.op === 'load' ? true : d.set === 'words' ? await words(S, d.px, d.max) : await maths(S, d.strokes, d.sum) }); } catch (e) { postMessage({ id: d.id, error: String(e?.message || e) }); } }); };
