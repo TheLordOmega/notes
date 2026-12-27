@@ -145,7 +145,11 @@ export class Ink extends EventTarget {
   objects(pg) { this.renderObj?.(pg); }
   pageAt(x, y) { return this.pages.find(p => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h); }
   current() { const y = this.cam.y + this.hh / this.cam.z * .4; return this.pages.find(p => y < p.y + p.h + GAP) || this.pages.at(-1); }
-  goto(i) { const p = this.pages[i]; if (!p) return; this.cam.y = p.y - this.pad() / this.cam.z; this.clampCam(); this.draw(); this.settle(); }
+  /** Glides to a page. A far one starts just over a screen away, so the glide stays readable. A touch stops it. */
+  goto(i) {
+    const p = this.pages[i]; if (!p) return; cancelAnimationFrame(this.fling); const from = this.cam.y; this.cam.y = p.y - this.pad() / this.cam.z; this.clampCam(); const end = this.cam.y, far = 1.3 * this.hh / this.cam.z, d = clamp(from - end, -far, far), t0 = performance.now();
+    const go = t => { const q = Math.min(1, Math.max(0, t - t0) / 620); this.cam.y = end + d * (1 - q) ** 4; this.draw(); this.settle(); if (q < 1) this.fling = requestAnimationFrame(go); }; if (Math.abs(d) * this.cam.z < 2 || matchMedia('(prefers-reduced-motion:reduce)').matches) { this.draw(); this.settle(); } else go(t0);
+  }
   pad() { return this.topPad || 64; }
 
   /* ---------- camera ---------- */
@@ -193,9 +197,9 @@ export class Ink extends EventTarget {
   setting() { return this.getTool(); }
   fingerDraws() { return prefs.finger ?? !prefs.penSeen; }
   bind() {
-    const H = this.host, T = this.touches = new Map(); let g = null, tap = null, vel = [0, 0], fling = 0;
+    const H = this.host, T = this.touches = new Map(); let g = null, tap = null, vel = [0, 0];
     const ptr = e => { const r = H.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    const stop = () => { cancelAnimationFrame(fling); fling = 0; };
+    const stop = () => cancelAnimationFrame(this.fling);
     const pinch0 = () => { const P = [...T.values()].slice(0, 2); g = { d: P[1] ? Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]) : 0, c: P[1] ? [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2] : P[0].slice(), z: this.cam.z, n: P.length }; };
     /* Android drops the side button from the events of a pen that touches the screen, and reports it as a plain press while the pen hovers. So what the hovering pen last said decides whether the stroke erases. */
     const side = (e, on) => { if (this.side && !on && !this.act && this.tool !== 'eraser') this.live(); this.side = on; this.sideAt = e.timeStamp; if (on && !this.act) this.ring(e); };
@@ -238,7 +242,7 @@ export class Ink extends EventTarget {
     const up = e => {
       if (T.delete(e.pointerId)) {
         if (tap && !T.size && e.type === 'pointerup' && e.timeStamp - tap.t < 320 && tap.moved < 14 && tap.n > 1) { tap.n === 2 ? this.undo() : this.redo(); this.fire('gesture', tap.n === 2 ? 'Undo' : 'Redo'); tap = null; g = null; return; }
-        if (g && !T.size) { if (Math.hypot(...vel) > .12 && e.timeStamp - (g.t || 0) < 60) { let t = performance.now(); const go = n => { const dt = Math.min(40, n - t); t = n; this.cam.x -= vel[0] * dt / this.cam.z; this.cam.y -= vel[1] * dt / this.cam.z; vel = vel.map(v => v * .997 ** dt); this.clampCam(); this.draw(); this.settle(); if (Math.hypot(...vel) > .02) fling = requestAnimationFrame(go); }; fling = requestAnimationFrame(go); } g = null; }
+        if (g && !T.size) { if (Math.hypot(...vel) > .12 && e.timeStamp - (g.t || 0) < 60) { let t = performance.now(); const go = n => { const dt = Math.min(40, n - t); t = n; this.cam.x -= vel[0] * dt / this.cam.z; this.cam.y -= vel[1] * dt / this.cam.z; vel = vel.map(v => v * .997 ** dt); this.clampCam(); this.draw(); this.settle(); if (Math.hypot(...vel) > .02) this.fling = requestAnimationFrame(go); }; this.fling = requestAnimationFrame(go); } g = null; }
         else if (g) pinch0();
       }
       if (e.pointerId === this.pid && this.act) { e.type === 'pointercancel' ? this.cancel() : this.end(e); }

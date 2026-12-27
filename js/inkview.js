@@ -1,4 +1,5 @@
 // The handwriting screen: pen tray, options, objects on the page, and what happens to a selection.
+import { bead } from './bead.js';
 import { h, $, $$, icon, btn, menu, popover, toast, dialog, sheet, uid, pick, closePop, clamp, debounce, phone, coarse } from './util.js';
 import { notes, prefs, setPref, blobs, patchNote, put, search, readNote } from './store.js';
 import { Ink, PENS, PAPERS, TINTS, SIZES, SHAPES, inkColor, union, isDark } from './ink.js';
@@ -21,8 +22,8 @@ let clipboard = null;
 const sides = s => { const p = s.split('='); return p.length === 2 && !/y|z|r|theta|\bt\b|\(x\)\s*$/i.test(s.replace(/sqrt|theta/g, m => m === 'theta' ? m : '')) && /x/.test(s) ? p.map(e => 'y = ' + e.trim()) : [s]; };
 
 /** The instruments themselves, drawn tip up, tinted with the ink they carry. */
-function drawTool(t, c) {
-  const col = c === 'ink' || !c ? 'var(--ink)' : c, id = 'g' + t; const barrel = (a, b, m) => `<linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="${a}"/><stop offset=".38" stop-color="${m}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+function drawTool(t) {
+  const col = 'var(--c)', id = 'g' + t; const barrel = (a, b, m) => `<linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="${a}"/><stop offset=".38" stop-color="${m}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
   const S = { fountain: `<defs>${barrel('#2b2b2e', '#0f0f11', '#5a5a60')}</defs><path d="M18 3c1 5 6 12 6 19l-2 6h-8l-2-6c0-7 5-14 6-19z" fill="#d9b45a"/><path d="M18 5v13" stroke="#7a5b14" stroke-width="1"/><circle cx="18" cy="19" r="1.500" fill="#7a5b14"/><path d="M18 3c.5 2.500 1.700 5 3 7.500h-6C16.300 8 17.500 5.500 18 3z" fill="${col}"/><path d="M13 28h10l2 8v60H11V36z" fill="url(#${id})"/><path d="M11 46h14v3H11z" fill="#d9b45a"/>`,
     ball: `<defs>${barrel('#dfe1e6', '#b4b7c0', '#fff')}</defs><path d="M16.800 6h2.400l1 7h-4.400z" fill="#8d9099"/><circle cx="18" cy="5.500" r="1.600" fill="${col}"/><path d="M15.500 13h5L25 32H11z" fill="${col}"/><path d="M11 32h14v64H11z" fill="url(#${id})"/><path d="M11 32h14v2H11z" fill="rgba(0,0,0,.18)"/>`,
     pencil: `<defs>${barrel('#d8334d', '#a3162e', '#f2788a')}</defs><path d="M18 3l7 25H11z" fill="#eccfa0"/><path d="M18 3l2.500 9h-5z" fill="${col}"/><path d="M11 28q1.750 4 3.500 0 1.750 4 3.500 0 1.750 4 3.500 0 1.750 4 3.500 0v68H11z" fill="url(#${id})"/>`,
@@ -55,11 +56,21 @@ export class InkNote {
 
   /* ---------- tray ---------- */
   setT(t) { this.t = t; prefs.tool = t === 'hand' ? prefs.tool : t; if (t !== 'hand') savePens(); this.ink.tool = PENS[t] ? 'pen' : t; if (t !== 'lasso') this.ink.clearSel(); this.stage.dataset.tool = this.ink.tool; this.trayUi(); }
+  /** The tray is made once and only its state changes after that, so every pen, colour and the glass bead can move from where they are. */
   trayUi() {
-    const old = $('.tools', this.tray)?.scrollLeft || 0, S = setOf(this.t), colour = S.c !== undefined && this.t !== 'text' ? S.c : null, sw = this.t === 'hi' ? HI : SWATCH;
-    const tools = h('div.tools', {}, TOOLS.map(([t, n]) => h('button.tool' + (this.t === t ? '.on' : ''), { type: 'button', 'aria-label': n + (this.t === t ? '. Tap again for options' : ''), 'aria-pressed': String(this.t === t), title: n, onclick: e => { if (this.t === t) this.options(e.currentTarget); else this.setT(t); } }, drawTool(t, setOf(t).c))));
-    const well = c => h('button.well' + (c === colour ? '.on' : ''), { type: 'button', 'aria-label': (c === 'ink' ? 'Black or white' : ({ '#0A6CFF': 'Blue', '#E5352B': 'Red', '#1F8F45': 'Green', '#F2A100': 'Orange', '#8A46D6': 'Purple' })[c] || 'Colour ' + c), style: { '--c': inkColor(c, this.onBlack()) }, onclick: () => { if (this.ink.sel) this.ink.restyle({ c }); setTool(this.t, { c }); this.trayUi(); } });
-    this.tray.replaceChildren(btn('hand', this.t === 'hand' ? 'Reading mode is on' : 'Reading mode', () => this.setT(this.t === 'hand' ? prefs.tool || 'fountain' : 'hand'), this.t === 'hand' ? '.on' : ''), tools, colour !== null ? h('div.wells', {}, sw.map(well)) : '', colour !== null ? h('button.well.cur', { type: 'button', 'aria-label': 'More colours', style: { '--c': inkColor(colour, this.onBlack()) }, onclick: e => this.colours(e.currentTarget, colour, c => { if (this.ink.sel) this.ink.restyle({ c }); setTool(this.t, { c }); this.trayUi(); }) }) : '', btn('plus', 'Insert', e => this.insert(e.currentTarget), '.acc')); $('.tools', this.tray).scrollLeft = old;
+    const S = setOf(this.t), colour = S.c !== undefined && this.t !== 'text' ? S.c : null, sw = this.t === 'hi' ? HI : SWATCH, black = this.onBlack(); const paint = c => { if (this.ink.sel) this.ink.restyle({ c }); setTool(this.t, { c }); this.trayUi(); };
+    if (!this.tools) {
+      this.hand = btn('hand', 'Reading mode', () => this.setT(this.t === 'hand' ? prefs.tool || 'fountain' : 'hand')); this.tools = h('div.tools', {}, TOOLS.map(([t, n]) => h('button.tool', { type: 'button', title: n, 'data-t': t, onclick: e => { if (this.t === t) this.options(e.currentTarget); else this.setT(t); } }, drawTool(t)))); this.wells = h('div.wells'); this.cur = h('button.well.cur', { type: 'button', 'aria-label': 'More colours', onclick: e => this.colours(e.currentTarget, setOf(this.t).c, paint) });
+      this.tray.append(this.hand, this.tools, this.wells, this.cur, btn('plus', 'Insert', e => this.insert(e.currentTarget), '.acc'));
+    }
+    const hand = this.t === 'hand'; this.hand.classList.toggle('on', hand); this.hand.title = hand ? 'Reading mode is on' : 'Reading mode'; this.hand.setAttribute('aria-label', this.hand.title);
+    for (const b of this.tools.children) { const t = b.dataset.t, on = this.t === t, c = setOf(t).c; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', b.title + (on ? '. Tap again for options' : '')); b.firstChild.style.setProperty('--c', c === 'ink' || !c ? 'var(--ink)' : c); }
+    for (const e of [this.wells, this.cur]) { e.classList.toggle('gone', colour === null); e.inert = colour === null; }
+    if (colour !== null) {
+      if (this.wells.sw !== sw) { this.wells.sw = sw; $$('.well', this.wells).forEach(e => e.remove()); this.wells.prepend(...sw.map(c => h('button.well', { type: 'button', 'data-c': c, 'aria-label': (c === 'ink' ? 'Black or white' : ({ '#0A6CFF': 'Blue', '#E5352B': 'Red', '#1F8F45': 'Green', '#F2A100': 'Orange', '#8A46D6': 'Purple' })[c] || 'Colour ' + c), onclick: () => paint(c) }))); }
+      for (const b of $$('.well', this.wells)) { b.style.setProperty('--c', inkColor(b.dataset.c, black)); b.classList.toggle('on', b.dataset.c === colour); } this.cur.style.setProperty('--c', inkColor(colour, black)); this.wells.style.setProperty('--c', inkColor(colour, black));
+    }
+    if (!this.beads) { this.beads = true; bead(this.tray, { on: '.tool.on,.ib.on', row: this.tools, pick: b => this.setT(b.dataset.t), box: (t, [x, y, w, H]) => t === this.hand ? [x, y, w, H] : [x - this.tools.scrollLeft, 5, w, this.tray.clientHeight - 10] }); bead(this.wells); }
   }
   colours(a, cur, f) {
     const all = [...new Set([...(this.t === 'hi' ? HI : []), ...SWATCH, '#5AC8FA', '#34C759', '#FF9500', '#FF2D55', '#A2845E', '#8E8E93', '#FFFFFF', ...(prefs.recentC || [])])]; const inp = h('input', { type: 'color', value: cur === 'ink' ? '#111113' : cur, 'aria-label': 'Custom colour', onchange: e => { const c = e.target.value.toUpperCase(); setPref({ recentC: [c, ...(prefs.recentC || []).filter(x => x !== c)].slice(0, 5) }); f(c); closePop(); } });

@@ -1,5 +1,5 @@
 // Floating bars that bend what lies behind their edges, like a slab of glass. Only Chromium can bend a backdrop; other browsers keep the plain blur in app.css.
-const SEL = '.tray,.nh .nl,.glass,.fabs,.tbar,.obar,.pagechip,.k-ink .nt', NS = 'http://www.w3.org/2000/svg';
+const SEL = '.tray,.nh .nl,.glass,.fabs,.tbar,.obar,.pagechip,.k-ink .nt,.bead', NS = 'http://www.w3.org/2000/svg';
 const can = /Chrome\/\d+/.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)') && !matchMedia('(prefers-reduced-transparency:reduce)').matches && (navigator.deviceMemory || 8) >= 4;
 let plain = false; try { plain = !!localStorage.fsPlain; } catch { /* private mode */ }
 let defs = null; const made = new Map();
@@ -15,10 +15,10 @@ function bendMap(w, H, r) {
   g.putImageData(I, 0, 0); return c.toDataURL();
 }
 function lens(el) {
-  const w = Math.round(el.offsetWidth / 4) * 4, H = Math.round(el.offsetHeight / 2) * 2; if (w < 24 || H < 24 || w > 1600) return; const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, H / 2), id = `lens-${w}-${H}-${r | 0}`;
+  const w = Math.round(el.offsetWidth / 4) * 4, H = Math.round(el.offsetHeight / 2) * 2; if (w < 24 || H < 24 || w > 1600) return; const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, H / 2), small = el.classList.contains('bead'), id = `lens-${w}-${H}-${r | 0}${small ? 's' : ''}`;
   if (!made.has(id)) {
     if (!defs) { defs = mk('svg', { width: 0, height: 0, 'aria-hidden': 'true', style: 'position:absolute' }); document.body.append(defs); } if (made.size > 40) { made.forEach(f => f.remove()); made.clear(); }
-    const f = mk('filter', { id, x: 0, y: 0, width: w, height: H, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, mk('feImage', { href: bendMap(w, H, r), x: 0, y: 0, width: w, height: H, preserveAspectRatio: 'none', result: 'm' }), mk('feDisplacementMap', { in: 'SourceGraphic', in2: 'm', scale: Math.min(46, H * .8), xChannelSelector: 'R', yChannelSelector: 'G' })); defs.append(f); made.set(id, f);
+    const f = mk('filter', { id, x: 0, y: 0, width: w, height: H, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' }, mk('feImage', { href: bendMap(w, H, r), x: 0, y: 0, width: w, height: H, preserveAspectRatio: 'none', result: 'm' }), mk('feDisplacementMap', { in: 'SourceGraphic', in2: 'm', scale: small ? 15 : Math.min(46, H * .8), xChannelSelector: 'R', yChannelSelector: 'G' })); defs.append(f); made.set(id, f);
   }
   el.style.setProperty('--lens', `url(#${id})`);
 }
