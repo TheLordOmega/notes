@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notes</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.github.com data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="A notes app for typing and handwriting that syncs between phone, tablet and computer. Write with a pen or finger, turn handwriting into text, solve and graph handwritten maths, check working line by line, mark up PDFs, record lectures, and organise notes in folders and tags. Clean three-column layout with a tray of drawn pens. Similar to Apple Notes, Samsung Notes, GoodNotes and Derive.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/apple.png">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app" data-view="list">
+  <nav id="side" aria-label="Folders"></nav>
+  <section id="list" aria-label="Notes"></section>
+  <main id="note"></main>
+</div>
+<div id="layer"></div>
+<noscript>Notes needs JavaScript to open your notes.</noscript>
+<script src="vendor/purify.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
