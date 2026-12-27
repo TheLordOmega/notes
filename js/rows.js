@@ -26,10 +26,17 @@ const W_ = b => b[2] - b[0], H_ = b => b[3] - b[1], usual = S => { const h = S.m
 const bend = s => { const [a, z] = [s.pts[0], s.pts.at(-1)], L = Math.hypot(z[0] - a[0], z[1] - a[1]) || 1; return Math.max(...s.pts.map(p => Math.abs((z[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (z[1] - a[1])) / L)) / L; };
 const shut = s => Math.hypot(s.pts[0][0] - s.pts.at(-1)[0], s.pts[0][1] - s.pts.at(-1)[1]) < .3 * Math.max(W_(s.b), H_(s.b)), inside = (x, s) => { const cx = (x.b[0] + x.b[2]) / 2, cy = (x.b[1] + x.b[3]) / 2; return cx > s.b[0] && cx < s.b[2] && cy > s.b[1] && cy < s.b[3]; };
 const flat = (s, H) => W_(s.b) > 3 * H && H_(s.b) < Math.min(.22 * W_(s.b), Math.max(1.1 * H, .08 * W_(s.b))) && bend(s) < .12;
+/** The corners of a stroke, ends included. */
+const corners = (P, e) => { const [a, z] = [P[0], P.at(-1)], L = Math.hypot(z[0] - a[0], z[1] - a[1]) || 1; let k = 0, m = e; for (let i = 1; i < P.length - 1; i++) { const d = Math.hypot(z[0] - a[0], z[1] - a[1]) < e ? Math.hypot(P[i][0] - a[0], P[i][1] - a[1]) : Math.abs((z[0] - a[0]) * (a[1] - P[i][1]) - (a[0] - P[i][0]) * (z[1] - a[1])) / L; if (d > m) { m = d; k = i; } } return k ? [...corners(P.slice(0, k + 1), e).slice(0, -1), ...corners(P.slice(k), e)] : [a, z]; };
+/** Shapes drawn side by side: long straight strokes, a corner or two at most, where every end meets another stroke. Letters such as Π and F have loose ends. */
+function sides(S, H) {
+  let E = S.filter(s => Math.max(W_(s.b), H_(s.b)) > 2.4 * H && !flat(s, H)).map(s => ({ s, c: corners(s.pts, .06 * Math.max(W_(s.b), H_(s.b))) })).filter(e => e.c.length < 5 && e.c.every((p, i) => !i || Math.hypot(p[0] - e.c[i - 1][0], p[1] - e.c[i - 1][1]) > .4 * H));
+  for (let n = -1; n !== E.length;) { n = E.length; E = E.filter(e => [e.c[0], e.c.at(-1)].every(p => E.some(o => o !== e && o.c.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < .6 * H)))); } return new Set(E.map(e => e.s));
+}
 /** Ink that is writing: highlighter, shapes, big drawings and long upright lines are left out. */
 export function writing(strokes) {
-  const S = strokes.filter(s => s.k !== 'hi'), H = usual(S.filter(s => s.k !== 'shape'));
-  return S.filter(s => s.k === 'shape' ? s.pts.length === 2 && W_(s.b) > 4 * H_(s.b) : flat(s, H) || !(H_(s.b) > 3.2 * H && (shut(s) && W_(s.b) > .5 * H_(s.b) || W_(s.b) > 1.3 * H_(s.b)) && S.filter(x => x !== s && inside(x, s)).length < 2) && !(H_(s.b) > 3 * H && bend(s) < .035));
+  const S = strokes.filter(s => s.k !== 'hi'), H = usual(S.filter(s => s.k !== 'shape')), D = sides(S, H);
+  return S.filter(s => !D.has(s) && (s.k === 'shape' ? s.pts.length === 2 && W_(s.b) > 4 * H_(s.b) : flat(s, H) || !(H_(s.b) > 3.2 * H && (shut(s) && W_(s.b) > .5 * H_(s.b) || W_(s.b) > 1.3 * H_(s.b)) && S.filter(x => x !== s && inside(x, s)).length < 2) && !(H_(s.b) > 3 * H && bend(s) < .035)));
 }
 /** Written lines, top to bottom: [{s: strokes, b: box, h: usual stroke height, under: true when it is underlined}]. */
 export function rows(strokes, joins = score) {
@@ -53,10 +60,13 @@ export function layout(strokes) {
   }
   return [...rows(left), ...out].sort((a, b) => a.b[1] - b.b[1]);
 }
+/** Where a band's equals sign is: 'end' when nothing follows it, 'mid' when something does. */
+const equalsIn = (S, H) => { for (const a of S) for (const b of S) { const w = W_(a.b), v = W_(b.b), g = (b.b[1] + b.b[3] - a.b[1] - a.b[3]) / 2; if (a !== b && g > 0 && g < 1.1 * Math.max(w, v) && w > .3 * H && v > .3 * H && H_(a.b) < .5 * w && H_(b.b) < .5 * v && Math.min(w, v) > .5 * Math.max(w, v) && Math.min(a.b[2], b.b[2]) - Math.max(a.b[0], b.b[0]) > .5 * Math.min(w, v) && !S.some(s => s !== a && s !== b && s.b[0] < Math.min(a.b[2], b.b[2]) - w * .2 && s.b[2] > Math.max(a.b[0], b.b[0]) + w * .2 && s.b[3] > a.b[1] - H * .5 && s.b[1] < b.b[3] + H * .5)) return S.some(s => s.b[0] > Math.max(a.b[2], b.b[2]) - w * .1) ? 'mid' : 'end'; } };
 function group(S, joins) {
   if (!S.length) return []; const { L, H } = bands(S);
   for (; L.length > 1;) {
-    let k = -1, m = 0; for (let i = 0; i + 1 < L.length; i++) { const v = joins(features(L[i], L[i + 1], H), L[i], L[i + 1]); if (v > m) { m = v; k = i; } }
+    let k = -1, m = 0; for (let i = 0; i + 1 < L.length; i++) { const p = equalsIn(L[i].s, H), q = p && equalsIn(L[i + 1].s, H), v = q && (p === 'end' || q === 'end') ? -1 : joins(features(L[i], L[i + 1], H), L[i], L[i + 1]); // two sums under each other, one still open, are two lines
+      if (v > m) { m = v; k = i; } }
     if (k < 0) break; const b = L.splice(k + 1, 1)[0]; L[k] = { s: [...L[k].s, ...b.s], b: union([L[k].b, b.b]) };
   }
   return L.map(l => ({ ...l, h: H }));

@@ -49,7 +49,7 @@ export class InkNote {
     this.stage.addEventListener('dblclick', e => { const el = e.target.closest('.obj'); if (el) this.activate(el); });
     await ink.load(); if (!ink.pages.length && !this.api.waiting?.()) this.first(); this.trayUi(); setTimeout(() => { if (this.dead) return; loadMaths(); warm('maths'); }, 700); /* after the page has slid in */ this.thumbSoon = setTimeout(() => this.thumb(), 2500); setTimeout(() => this.dead || this.reanswer(), 1200);
   }
-  first() { const n = notes.get(this.id), sz = n?.size || prefs.size || (phone() ? 'phone' : 'a4'); this.ink._ins({ ...this.ink.newPage({ size: sz }), size: sz, w: SIZES[sz][0], h: SIZES[sz][1], paper: n?.paper || prefs.paper || 'ruled', tint: prefs.tint || 'auto', o: 1, strokes: [], ver: 0, el: h('div.pgw') }); this.ink.fit(); }
+  first() { const n = notes.get(this.id), sz = n?.size || prefs.size || 'phone'; this.ink._ins({ ...this.ink.newPage({ size: sz }), size: sz, w: SIZES[sz][0], h: SIZES[sz][1], paper: n?.paper || prefs.paper || 'ruled', tint: prefs.tint || 'auto', o: 1, strokes: [], ver: 0, el: h('div.pgw') }); this.ink.fit(); }
   touch = debounce(() => { if (!this.dead) patchNote(this.id, {}); }, 1500);
   pageChip() { const L = this.ink.pages, i = L.indexOf(this.ink.current()); const t = `${i + 1} of ${L.length}`; if (this.chipT !== t) { this.chipT = t; this.chip.textContent = t; this.chip.setAttribute('aria-label', `Page ${t}. Show all pages`); this.chip.hidden = !L.length; } }
 

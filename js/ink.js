@@ -51,7 +51,7 @@ export function paint(ctx, s, darkPage, alpha = 1) {
 /* ---------- paper ---------- */
 export const PAPERS = [['blank', 'Blank'], ['ruled', 'Ruled'], ['narrow', 'Narrow ruled'], ['grid', 'Grid'], ['dots', 'Dotted'], ['graph', 'Graph paper'], ['cornell', 'Cornell'], ['iso', 'Isometric'], ['music', 'Music']];
 export const TINTS = [['auto', 'White', '#fff'], ['cream', 'Cream', '#FBF6E9'], ['legal', 'Yellow', '#FFF9CF'], ['blue', 'Blue', '#EEF5FD'], ['dark', 'Black', '#1C1C1E']];
-export const SIZES = { a4: [794, 1123, 'A4'], a4l: [1123, 794, 'A4 landscape'], letter: [816, 1056, 'Letter'], phone: [480, 1180, 'Phone, grows as you write'], wide: [1400, 1400, 'Large canvas, grows as you write'] };
+export const SIZES = { a4: [794, 1123, 'A4'], a4l: [1123, 794, 'A4 landscape'], letter: [816, 1056, 'Letter'], phone: [960, 1180, 'Wide page, grows as you write'], wide: [1400, 1400, 'Large canvas, grows as you write'] };
 export const isDark = pg => pg.tint === 'dark' || ((pg.tint || 'auto') === 'auto' && !pg.bg && dark());
 export const paperColor = pg => isDark(pg) ? '#1C1C1E' : pg.bg ? '#fff' : (TINTS.find(t => t[0] === pg.tint) || TINTS[0])[2];
 /** Ruling as line segments and dots, shared by the screen and the PDF export. */
@@ -93,7 +93,7 @@ export class Ink extends EventTarget {
     if (how === 'conflict') return;
     const i = this.pages.findIndex(p => p.id === id);
     if (!d) { if (i >= 0) { this.pages[i].el.remove(); this.pages.splice(i, 1); } }
-    else { let pg = this.pages[i]; const { _d, _r, ...v } = d; if (!pg) { pg = { id, strokes: [], ver: 0, el: h('div.pgw') }; this.pages.push(pg); this.world.append(pg.el); (this.orphans.get(id) || []).forEach(s => pg.strokes.push(s)); this.orphans.delete(id); this.sort(pg); } for (const k of ['bg', 'mark', 'title', 'tint']) if (!(k in v)) delete pg[k]; Object.assign(pg, v); pg.objs = { ...(v.objs || {}) }; pg.ver++; this.objects(pg); }
+    else { let pg = this.pages[i]; const { _d, _r, ...v } = d; if (!pg) { pg = { id, strokes: [], ver: 0, el: h('div.pgw') }; this.pages.push(pg); this.world.append(pg.el); (this.orphans.get(id) || []).forEach(s => pg.strokes.push(s)); this.orphans.delete(id); this.sort(pg); } for (const k of ['bg', 'mark', 'title', 'tint']) if (!(k in v)) delete pg[k]; Object.assign(pg, v); if (pg.size === 'phone' && pg.w === 480) pg.w = SIZES.phone[0]; /* these pages used to be half as wide */ pg.objs = { ...(v.objs || {}) }; pg.ver++; this.objects(pg); }
     if (this.loaded) { this.layout(); this.fire('pages'); }
   }
   onChunk(id, d, how) {
