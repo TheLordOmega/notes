@@ -4,7 +4,7 @@ import { toast, h, layer } from './util.js';
 
 const V = 1, MB = 1048576;
 const RT = [['vendor/ort/ort-wasm-simd-threaded.wasm', V, 14848852]];
-const FILES = { words: [['models/words-enc.bin', 1, 26471490], ['models/words-cross.bin', 1, 1346934], ['models/words-dec.bin', 1, 27193853], ['models/words-vocab.json', 1, 734550]], maths: [['models/maths-enc.bin', 4, 6585393], ['models/maths-dec.bin', 4, 3871553], ['models/maths-vocab.json', 4, 2024]] };
+const FILES = { words: [['models/words-enc.bin', 1, 26471490], ['models/words-cross.bin', 1, 1346934], ['models/words-dec.bin', 1, 27193853], ['models/words-vocab.json', 1, 734550]], maths: [['models/maths-enc.bin', 5, 6585393], ['models/maths-dec.bin', 5, 3871553], ['models/maths-vocab.json', 5, 2024]] };
 let w = null, n = 0, tip = null; const wait = new Map(), ready = new Set();
 export const isReady = (...sets) => sets.every(s => ready.has(s));
 
@@ -45,7 +45,7 @@ const asMaths = async S => {
   let o = await look(0, 1); if (!o.prose && (o.conf < -.22 || !o.expr) || o.prose && o.conf < -.45) for (const [k, w] of [[.13, 1], [-.13, 1.1]]) { const q = await look(k, w), v = x => x.conf + (x.prose || x.expr ? 0 : -.35); if (v(q) > v(o)) o = q; } // a doubtful line is looked at again, slanted a little each way
   if (cache.size > 400) cache.clear(); cache.set(key, o); return o;
 };
-const odd = t => (/(?<![\d.])0[a-z(\\]/.test(t) ? .15 : 0) + (/(\d)\1{5}/.test(t) ? .3 : 0) + (/\\frac \{(.+?)\}\{\1\}/.test(t) ? .15 : 0); // 0x, 1111111 and 5/5 are nearly always misread
+const odd = t => (/(?<![\d.])0[a-z(\\]/.test(t) ? .15 : 0) + (/(\d)\1{5}/.test(t) ? .3 : 0) + (/\\frac \{(.+?)\}\{\1\}/.test(t) ? .15 : 0) + (/(?<![a-z\\])i(?![a-z])/.test(t) && !/sum/.test(t) ? .3 : 0); // 0x, 1111111, 5/5 and a lone i are nearly always misread
 /** The likeliest readings of ink that is known to be a sum, using only what a sum can contain and only those that can be worked out. */
 const asSum = async S => {
   const key = 'sum' + S.map(s => s.id + (s.b?.[0] | 0)).join(); if (cache.has(key)) return cache.get(key); const o = new Map(), P = byTime(S).map(s => s.pts);
@@ -92,7 +92,7 @@ export async function readInk(lines, { onLine, signal, answers } = {}) {
     }
     let S = l.s, head = ''; const first = [...S].sort((a, b) => a.b[0] - b.b[0])[0], rest = S.filter(s => s !== first), w = first.b[2] - first.b[0], hh = first.b[3] - first.b[1];
     if (rest.length > 1 && hh < l.h * .4 && w < l.h * 1.1 && Math.min(...rest.map(s => s.b[0])) - first.b[2] > l.h * .35 && !isEquals(first, rest[0])) { const m = await asMaths(rest); if (m.prose || w < l.h * .4) { head = '- '; S = rest; } }
-    const ans = S.map(s => answers?.get(s.id)).find(Boolean), P = ans && S.every(s => answers.get(s.id) === ans) ? [{ kind: 'maths', latex: ans }] : await readLine({ ...l, s: S }), t = mdLine(P); onLine?.(i + 1, lines.length); if (!t) continue; const words = P[0].kind === 'words', gap = prev ? l.b[1] - prev.b[3] : 0;
+    const ans = S.map(s => answers?.get(s.id)).find(Boolean), P = ans && S.filter(s => answers.get(s.id) === ans).length >= .7 * S.length ? [{ kind: 'maths', latex: ans }] : await readLine({ ...l, s: S }), t = mdLine(P); onLine?.(i + 1, lines.length); if (!t) continue; const words = P[0].kind === 'words', gap = prev ? l.b[1] - prev.b[3] : 0;
     if (P.length === 1 && !words) out.push('$$' + nice(P[0].latex) + '$$');
     else if (prev?.words && !head && words && gap < l.h * 1.4 && prev.b[2] > left + .75 * (right - left) && !/[.:!?]$/.test(out.at(-1)) && !/^#/.test(out.at(-1))) out[out.length - 1] += ' ' + t;
     else out.push(head + t.replace(/^(#|[-+*] )/, '\\$1'));
@@ -113,9 +113,10 @@ export async function readSum(strokes, above, tail, sure) {
   const all = await asSum(strokes), ends = m => /=$/.test(m.latex.trim()); let L0 = all.filter(ends); if (!sure && (!L0.length || L0[0] !== all[0])) return null; // only the reader can tell a joined-up = from a minus
   if (sure && !(L0[0]?.conf > -.3)) L0.push(...await asSum(strokes.filter(s => !tail.includes(s))));
   L0 = L0.filter(m => m.conf > SUM_OK - (strokes.length < 6 ? .35 : 0)).map(m => { const latex = m.latex.replace(/=\s*$/, '').trim(); return { latex, expr: latexToExpr(latex), conf: m.conf }; }).filter(m => m.expr && !/=/.test(m.expr)); if (!L0.length) return null;
-  const L = [], given = []; if (L0.some(m => names(m.expr).size)) for (const l of above) { let r = await asMaths(l.s); if (r.prose || !r.expr || r.conf < -.2) r = (await asSum(l.s)).find(m => /[^=]=[^=]/.test(m.expr)) || r; if (!r.prose && r.conf > -.4 && r.expr && /=/.test(r.expr)) L.push(r.expr); }
+  const L = [], given = []; if (L0.some(m => names(m.expr).size)) for (const l of above) { let r = await asMaths(l.s); if (r.prose || !r.expr || r.conf < -.2) r = (await asSum(l.s)).find(m => /[^=]=[^=]/.test(m.expr)) || r; if (!r.prose && r.conf > -.4 && r.expr && /.=./.test(r.expr)) L.push(r.expr); }
   const known = new Set(L.flatMap(e => [...names(e)])), score = m => m.conf - [...names(m.expr)].reduce((t, x) => t + (known.has(x) ? -.05 : x.length > 1 ? .4 : .15), 0); // letters that appear above are likelier than ones that do not
-  const { latex, expr } = L0.sort((a, b) => score(b) - score(a))[0], need = names(expr); if ([...need].some(x => x.length > 1 && !known.has(x))) return null;
+  const raw = Math.max(...L0.map(m => m.conf)), { latex, expr, conf } = L0.sort((a, b) => score(b) - score(a))[0]; if (raw - conf > .2) return null; // no answer is better than a guess
+  const need = names(expr); if ([...need].some(x => x.length > 1 && !known.has(x))) return null;
   for (let more = need.size > 0; more;) { more = false; for (const e of L) if (!given.includes(e) && [...names(e)].some(x => need.has(x))) { given.push(e); names(e).forEach(x => need.add(x)); more = true; } }
   return { expr, latex, given: given.sort((a, b) => L.indexOf(a) - L.indexOf(b)) };
 }

@@ -2,7 +2,7 @@
 import { getStroke } from '../vendor/perfect-freehand.js';
 import { h, uid, clamp, debounce, dark } from './util.js';
 import { put, del, watchNote, DEVICE, prefs } from './store.js';
-import { rows, layout } from './rows.js';
+import { rows, layout, equalsIn } from './rows.js';
 import { pace } from './glass.js';
 export { rows };
 
@@ -355,6 +355,7 @@ export class Ink extends EventTarget {
     const hs = near.map(x => x.b[3] - x.b[1]).sort((a, b) => a - b), H = Math.max(16, hs[Math.floor(hs.length * .7)]); if (rest.some(x => x.b[0] > eq[2] - 2 && x.b[0] < eq[2] + H * 2 && (x.b[1] + x.b[3]) / 2 > eq[1] - H * .7 && (x.b[1] + x.b[3]) / 2 < eq[3] + H * .7)) return null; // something already follows it
     const got = new Set(tail); let front = [{ b: [eq[0], eq[1] - H * .15, eq[2], eq[3] + H * .15] }];
     while (front.length) { const next = []; for (const x of rest) if (!got.has(x) && x.b[0] < eq[0] + 4 && front.some(f => Math.max(f.b[0] - x.b[2], x.b[0] - f.b[2]) < H * 1.5 && Math.max(f.b[1] - x.b[3], x.b[1] - f.b[3]) < H * .22)) { got.add(x); next.push(x); } front = next; }
+    for (const l of rows(all.filter(x => x.b[3] > eq[1] - 400 && x.b[1] < eq[3] + 200))) if (!l.s.includes(s) && l.s.some(x => got.has(x)) && equalsIn(l.s, l.h)) l.s.forEach(x => tail.includes(x) || got.delete(x)); // a line close above with its own = is not part of this sum
     if (got.size <= tail.length) return null; const strokes = [...got]; return { eq, tail, sure, ids: tail.map(x => x.id), strokes, b: union(strokes.map(x => x.b)), h: H };
   }
   thumb(w = 220) { const p = this.pages[0]; if (!p || p.bg && !p.pdf) return ''; // a PDF page that is not drawn yet keeps its old thumbnail

@@ -8,7 +8,7 @@ import { readInk, readMaths, readSum, readError, onDevice, warm, prepare } from 
 import { checkLines } from './work.js';
 import { formatPop, liveMaths, answerMenu, stepsSheet, copy } from './text.js';
 
-const READS = 4; // raise when the maths reader changes: answers it gave before are worked out again
+const READS = 5; // raise when the maths reader changes: answers it gave before are worked out again
 export const SWATCH = ['ink', '#0A6CFF', '#E5352B', '#1F8F45', '#F2A100', '#8A46D6'];
 const DEF = { fountain: { c: 'ink', w: 2.2 }, ball: { c: '#0A6CFF', w: 1.8 }, pencil: { c: 'ink', w: 2.4 }, brush: { c: 'ink', w: 3 }, hi: { c: '#FFD60A', w: 18 }, eraser: { w: 22, whole: true }, lasso: { rect: false }, shape: { kind: 'line', c: 'ink', w: 2, ds: 0 }, text: { fs: 20, c: '' } };
 const HI = ['#FFD60A', '#7FE08A', '#7CC4FF', '#FF9ECb', '#D3B0FF', '#FFB067'];
@@ -124,7 +124,7 @@ export class InkNote {
   moreSel(a) { const S = this.ink.sel, k = S.s.length > 0; menu(a, [k && { label: 'Show the steps', icon: 'list', act: () => this.stepsSel() }, k && { label: 'Copy as LaTeX', icon: 'sum', act: () => this.latexSel() }, k && { label: 'Copy as text', icon: 'textread', act: () => this.convertSel(true) }, { label: 'Duplicate', icon: 'dup', act: () => { const c = this.ink.copySel(); this.ink.paste(c, S.pg, [(c.b[0] + c.b[2]) / 2 + 24, (c.b[1] + c.b[3]) / 2 + 24]); } }, { label: 'Cut', icon: 'copy', act: () => { clipboard = this.ink.copySel(); this.ink.deleteSel(); } }, { label: 'Save as image', icon: 'photo', act: async () => { const io = await import('./io.js'); io.save('Selection.png', await io.regionPng(this.ink, S.pg, S.b, this)); } }, S.o.length && { label: 'Bring to front', icon: 'dup', act: () => this.ink.edit(S.pg, p => { const o = { ...p.objs }; S.o.forEach(i => { const v = o[i]; delete o[i]; o[i] = v; }); p.objs = o; S.o.forEach(i => p.el.append($(`[data-o="${i}"]`, p.el))); }) }]); }
   async work(label, f, fail = readError) { this.busy++; const t = h('div.reading', { role: 'status' }, h('i'), label); this.host.append(t); try { return await f(t); } catch (e) { fail(e); } finally { this.busy--; t.remove(); } }
   snap(S) { return this.ink.snapshot(S.s, S.b); }
-  answers(p) { return new Map(Object.values(p.objs || {}).flatMap(o => o.t === 'ans' && o.eq ? o.eq.map(i => [i, o.latex + '=' + (o.tex || o.text.replace('∞', '\\infty ').replace('−', '-'))]) : [])); }
+  answers(p) { return new Map(Object.values(p.objs || {}).flatMap(o => o.t === 'ans' && o.eq ? o.eq.map(i => [i, o.latex + '=' + (o.tex || (/[a-z]{3}/.test(o.text) ? `\\text{${o.text}}` : o.text.replace('∞', '\\infty ').replace('−', '-')))]) : [])); }
   counted(t, label) { return { onLine: (i, n) => { if (n > 1) t.lastChild.textContent = `${label}, line ${i} of ${n}`; } }; }
   async convertSel(only) {
     const S = this.ink.sel; if (!S) return; const md = await this.work('Reading your writing', t => readInk(this.ink.parts({ strokes: S.s }), { ...this.counted(t, 'Reading'), answers: this.answers(S.pg) })); if (md == null) return; if (!md) return toast('No writing found in the selection.'); if (only) return copy(md, 'Copied as text');
@@ -162,8 +162,8 @@ export class InkNote {
   async live(pg, e, again) {
     const fs = clamp(Math.max(e.h, (e.b[3] - e.b[1]) * .5) * 1.1, 14, 90), c = (e.eq[1] + e.eq[3]) / 2, x = e.eq[2] + e.h * .22, y = c - fs * .56, ids = [...e.ids, ...e.strokes.map(x => x.id).filter(i => !e.ids.includes(i))]; const tmp = h('div.obj.o-ans.wait', { style: { left: x + 'px', top: y + 'px', fontSize: fs + 'px' } }, h('i'), h('i'), h('i')); if (e.sure && !again) pg.el.append(tmp);
     try {
-      const above = pg.strokes.filter(x => x.b[3] < e.b[1] + e.h * .3 && x.b[1] > e.b[1] - 900 && !e.strokes.includes(x)); await loadMaths();
-      const r = await readSum(e.strokes, this.ink.lines({ strokes: above }), e.tail, e.sure), given = r?.given || [], out = r && this.solveGiven(r.expr, given); if (!out || !ids.every(i => pg.strokes.some(x => x.id === i))) return;
+      const above = this.ink.lines(pg).filter(l => l.b[3] < e.b[1] + e.h * .3 && l.b[1] > e.b[1] - 900 && !l.s.some(x => e.strokes.includes(x))); await loadMaths();
+      const r = await readSum(e.strokes, above, e.tail, e.sure), given = r?.given || [], out = r && this.solveGiven(r.expr, given); if (!out || !ids.every(i => pg.strokes.some(x => x.id === i))) return;
       const o = { t: 'ans', x, y, fs, h: e.h * 1.4, w: 0, c, hh: e.h, l: e.b[0], r: READS, x0: r.expr, latex: r.latex, given, text: out.text, tex: /\\(frac|sqrt|pi|int|pm|begin)|\^/.test(out.tex || '') ? out.tex : '', eq: ids }, k = 'o' + uid(7);
       if (again) { pg.objs = { ...pg.objs, [k]: o }; this.objects(pg); this.ink.savePage(pg); } else this.ink.edit(pg, p => { p.objs = { ...p.objs, [k]: o }; });
     } catch (x) { readError(x, true); } finally { tmp.remove(); }

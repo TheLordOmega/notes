@@ -61,7 +61,10 @@ export function layout(strokes) {
   return [...rows(left), ...out].sort((a, b) => a.b[1] - b.b[1]);
 }
 /** Where a band's equals sign is: 'end' when nothing follows it, 'mid' when something does. */
-const equalsIn = (S, H) => { for (const a of S) for (const b of S) { const w = W_(a.b), v = W_(b.b), g = (b.b[1] + b.b[3] - a.b[1] - a.b[3]) / 2; if (a !== b && g > 0 && g < 1.1 * Math.max(w, v) && w > .3 * H && v > .3 * H && H_(a.b) < .5 * w && H_(b.b) < .5 * v && Math.min(w, v) > .5 * Math.max(w, v) && Math.min(a.b[2], b.b[2]) - Math.max(a.b[0], b.b[0]) > .5 * Math.min(w, v) && !S.some(s => s !== a && s !== b && s.b[0] < Math.min(a.b[2], b.b[2]) - w * .2 && s.b[2] > Math.max(a.b[0], b.b[0]) + w * .2 && s.b[3] > a.b[1] - H * .5 && s.b[1] < b.b[3] + H * .5)) return S.some(s => s.b[0] > Math.max(a.b[2], b.b[2]) - w * .1) ? 'mid' : 'end'; } };
+export const equalsIn = (S, H) => {
+  const w = s => W_(s.b) - (s.w || 0), t = s => Math.max(0, H_(s.b) - (s.w || 0)), F = S.filter(s => w(s) > .3 * H && t(s) < .65 * w(s) && t(s) < .6 * H), ov = (a, b) => Math.min(a.b[2], b.b[2]) - Math.max(a.b[0], b.b[0]);
+  for (const a of F) for (const b of F) { const m = Math.max(w(a), w(b)), g = (b.b[1] + b.b[3] - a.b[1] - a.b[3]) / 2; if (a !== b && g > 1 && g < 1.4 * m && m < 3 * H && Math.min(w(a), w(b)) > .4 * m && ov(a, b) > .5 * Math.min(w(a), w(b)) && !S.some(s => s !== a && s !== b && ov(s, a) > .85 * w(a) && s.b[3] > a.b[1] - H * .5 && s.b[1] < b.b[3] + H * .5)) return S.some(s => s.b[0] > Math.max(a.b[2], b.b[2]) - m * .2) ? 'mid' : 'end'; }
+};
 function group(S, joins) {
   if (!S.length) return []; const { L, H } = bands(S);
   for (; L.length > 1;) {
