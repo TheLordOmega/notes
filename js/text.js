@@ -1,5 +1,5 @@
 // The typed-note editor: styles, checklists, tables, live maths, drawings, and the handwriting pad.
-import { h, $, $$, icon, btn, menu, popover, toast, dialog, debounce, uid, pick, closePop, clamp, dark, sheet, phone } from './util.js';
+import { h, $, $$, icon, btn, menu, popover, toast, dialog, debounce, uid, pick, closePop, onBack, clamp, dark, sheet, phone } from './util.js';
 import { put, watchNote, readNote, notes, blobs, patchNote, createNote, setPref, prefs, DEVICE } from './store.js';
 import { clean, adopt, hydrateMaths, htmlToMd, mdToHtml, rich, plain } from './md.js';
 import { loadMaths, evalLine, graph, tex, exprTex, fmt, exact, variables, parses, norm, loadKatex, GCOL, worth } from './maths.js';
@@ -81,7 +81,7 @@ function speech() {
 /* ---------- handwriting pad ---------- */
 export class Pad {
   constructor(host, { insert, back, before, close }) {
-    warm('maths', 'words'); this.S = []; const cv = this.cv = h('canvas', { 'aria-label': 'Write here' }), hint = this.hint = h('span.ph', {}, 'Write here'), stat = this.stat = h('span.st'); this.insert = insert; this.before = before;
+    warm('maths', 'words'); this.unback = onBack(close); this.S = []; const cv = this.cv = h('canvas', { 'aria-label': 'Write here' }), hint = this.hint = h('span.ph', {}, 'Write here'), stat = this.stat = h('span.st'); this.insert = insert; this.before = before;
     const key = (t, f, l) => h('button.key', { type: 'button', onclick: f, 'aria-label': l || t }, t); this.el = h('div.pad.noink', {}, h('div.area', {}, cv, hint, stat), h('div.keys', {}, h('button.key', { type: 'button', 'aria-label': 'Undo stroke', onclick: () => { this.S.pop(); this.draw(); this.wait(); } }, icon('undo', 19)), key('space', () => insert(' ')), h('button.key', { type: 'button', 'aria-label': 'Delete backwards', onclick: back }, '⌫'), h('button.key', { type: 'button', 'aria-label': 'New line', onclick: () => insert('\n') }, '⏎'), h('button.key.go', { type: 'button', onclick: () => this.read() }, 'Convert'), h('button.key', { type: 'button', 'aria-label': 'Close the pad', onclick: close }, icon('down', 19)))); host.append(this.el);
     this.el.addEventListener('pointerdown', e => { if (!e.target.closest('canvas')) e.preventDefault(); });
     let cur = null; const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, e.pointerType === 'pen' ? e.pressure || .5 : .5]; };
@@ -97,7 +97,7 @@ export class Pad {
     try { const t = (await readInk(rows(S))).replace(/\$\$/g, '$').replace(/\n+/g, ' ').replace(/^(##|-) /, ''); if (t) this.insert(t + ' ', true); else toast('Nothing readable there. Try writing a little larger.'); } catch (e) { this.S = [...S, ...this.S]; this.draw(); readError(e); }
     this.busy = false; this.stat.textContent = ''; this.el.classList.remove('busy'); if (this.S.length) this.wait(); else this.hint.hidden = !!this.S.length;
   }
-  destroy() { clearTimeout(this.t); this.ro.disconnect(); this.el.remove(); }
+  destroy() { this.unback(); clearTimeout(this.t); this.ro.disconnect(); this.el.remove(); }
 }
 
 /* ---------- the editor ---------- */

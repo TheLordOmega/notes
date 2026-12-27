@@ -65,6 +65,11 @@ export const btn = (ic, label, onclick, cls = '') => h('button.ib' + cls, { type
 /* ---------- floating surfaces ---------- */
 export const layer = () => $('#layer');
 let openPop = null;
+/** While something is open, Android's Back closes it before anything else. Returns the function that ends that.
+ *  shortcut: without CloseWatcher (Safari, old Firefox) Back only closes menus and sheets, through the history in main.js, upgrade if someone uses those on Android. */
+export function onBack(close) { if (!window.CloseWatcher) return () => {}; const w = new CloseWatcher(); w.onclose = close; return () => w.destroy(); }
+/** Closes the topmost menu or sheet. False when nothing is open. */
+export function closeTop() { const f = openPop || stack.at(-1); f?.(); return !!f; }
 export function closePop() { openPop?.(); }
 /** Anchored popover. Grows from its trigger. */
 export function popover(anchor, content, { cls = '', onclose } = {}) {
@@ -85,11 +90,11 @@ export function popover(anchor, content, { cls = '', onclose } = {}) {
   const back = document.activeElement;
   function close() {
     if (openPop !== close) return;
-    openPop = null; shade.remove(); el.classList.remove('in'); el.classList.add('out');
+    openPop = null; unback(); shade.remove(); el.classList.remove('in'); el.classList.add('out');
     setTimeout(() => el.remove(), 170); onclose?.();
     if (el.contains(document.activeElement)) back?.focus?.({ preventScroll: true });
   }
-  openPop = close;
+  openPop = close; const unback = onBack(close);
   return { el, close, place };
 }
 /** items: {label, icon, act, danger, checked, sub, disabled} | '-' | {title} */
@@ -119,8 +124,8 @@ export function sheet({ title, body, right, left, cls = '', onclose, wide }) {
   const shade = h('div.shade', { onclick: e => e.target === shade && close() }, card);
   layer().append(shade); requestAnimationFrame(() => { shade.classList.add('in'); card.focus({ preventScroll: true }); });
   let done = false;
-  function close() { if (done) return; done = true; stack.splice(stack.indexOf(close), 1); shade.classList.remove('in'); card.style.transform = ''; setTimeout(() => shade.remove(), 310); onclose?.(); back?.focus?.({ preventScroll: true }); }
-  stack.push(close);
+  function close() { if (done) return; done = true; unback(); stack.splice(stack.indexOf(close), 1); shade.classList.remove('in'); card.style.transform = ''; setTimeout(() => shade.remove(), 310); onclose?.(); back?.focus?.({ preventScroll: true }); }
+  stack.push(close); const unback = onBack(close);
   const g = $('.grab', card); let y0 = null, dy = 0, t0 = 0;
   const drag = [g, $('header', card)];
   drag.forEach(d => {
@@ -132,7 +137,7 @@ export function sheet({ title, body, right, left, cls = '', onclose, wide }) {
   return { el: card, body: $('.sbody', card), close };
 }
 const stack = [];
-addEventListener('keydown', e => { if (e.key === 'Escape') { if (openPop) { closePop(); e.stopImmediatePropagation(); } else if (stack.length) { stack.at(-1)(); e.stopImmediatePropagation(); } } }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape' && closeTop()) { e.preventDefault(); e.stopImmediatePropagation(); /* or the browser closes the next one too */ } }, true);
 export const sheetOpen = () => stack.length > 0;
 
 /** Alert-style dialog. fields: [{id, label, value, type, placeholder}]. Resolves to values, or null if cancelled. */
@@ -145,8 +150,8 @@ export function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel',
       h('div.abtn', {}, cancel && h('button', { type: 'button', onclick: () => end(null) }, cancel), h('button.prime' + (danger ? '.danger' : ''), { type: 'submit' }, ok)));
     const shade = h('div.shade.al', {}, form); layer().append(shade);
     requestAnimationFrame(() => { shade.classList.add('in'); (inputs[0] || $('button.prime', form)).focus(); inputs[0]?.select?.(); });
-    const esc = () => end(null); stack.push(esc);
-    function end(v) { const i = stack.indexOf(esc); if (i < 0) return; stack.splice(i, 1); shade.classList.remove('in'); setTimeout(() => shade.remove(), 200); res(v); }
+    const esc = () => end(null), unback = onBack(esc); stack.push(esc);
+    function end(v) { const i = stack.indexOf(esc); if (i < 0) return; unback(); stack.splice(i, 1); shade.classList.remove('in'); setTimeout(() => shade.remove(), 200); res(v); }
   });
 }
 let toastEl;
