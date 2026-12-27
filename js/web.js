@@ -6,9 +6,10 @@ export const hosted = !window.claude;
 let prompt = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; }); addEventListener('appinstalled', () => { prompt = null; toast('Notes is installed'); });
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
-/** Runs before the notes open. A link from another device can carry the sync key; it is only taken after a yes, because notes here would go to that repository. */
+/** Runs before the notes open. #setup in the address opens the sync form, or the code for the next device once there is a key. A link from another device can carry the sync key; it is only taken after a yes, because notes here would go to that repository. */
 export async function boot() {
-  if (!hosted) return; const c = location.hash.startsWith('#sync=') && readInvite(location.hash);
+  if (!hosted) return; if (location.hash === '#setup') { history.replaceState(null, '', location.pathname + location.search); setTimeout(config() ? invite : setup, 400); }
+  const c = location.hash.startsWith('#sync=') && readInvite(location.hash);
   if (location.hash.startsWith('#sync=')) { history.replaceState(null, '', location.pathname + location.search); if (!c) toast('That sync link is not complete. Scan the code again.', { ms: 6000 }); }
   const had = config(); if (c && !(had?.repo === c.repo && had.token === c.token) && await dialog({ title: 'Sync this device?', text: `Notes will be kept in ${c.repo} on GitHub, together with any notes already on this device.`, ok: 'Sync' })) { setConfig(c); toast('Sync is on'); }
   navigator.storage?.persist?.().catch(() => {});
@@ -34,7 +35,7 @@ export function syncRows() {
 const WHY = { public: 'That repository is public, so anyone could read your notes. Make it private on GitHub first.', auth: 'GitHub did not accept that key for foolscap-notes. Check that you picked that repository when you made it.', unavailable: 'GitHub could not be reached. Check your connection and try again.' };
 export function setup() {
   const inp = h('input.minp', { type: 'password', placeholder: 'Paste the key', 'aria-label': 'GitHub key', autocomplete: 'off', autocapitalize: 'off', spellcheck: false }), err = h('p.bad', { role: 'alert' });
-  const go = h('button.big', { type: 'button', onclick: async () => { err.textContent = ''; go.disabled = true; go.textContent = 'Checking'; try { setConfig(await checkKey(inp.value)); location.reload(); } catch (e) { err.textContent = WHY[e.code] || WHY.unavailable; go.disabled = false; go.textContent = 'Turn on sync'; } } }, 'Turn on sync'); inp.onkeydown = e => { if (e.key === 'Enter') go.click(); };
+  const go = h('button.big', { type: 'button', onclick: async () => { err.textContent = ''; go.disabled = true; go.textContent = 'Checking'; try { setConfig(await checkKey(inp.value)); location.hash = 'setup'; location.reload(); } catch (e) { err.textContent = WHY[e.code] || WHY.unavailable; go.disabled = false; go.textContent = 'Turn on sync'; } } }, 'Turn on sync'); inp.onkeydown = e => { if (e.key === 'Enter') go.click(); };
   sheet({ title: 'Set up sync', body: h('div', {}, h('p.hintp', {}, 'You do this once. Your notes go to a private repository on your GitHub called foolscap-notes. Other devices then join by scanning a code.'),
     h('ol.how', {}, h('li', {}, h('a', { href: KEY_URL, target: '_blank', rel: 'noopener' }, 'Open the key form on GitHub'), '. The name and permission are filled in.'), h('li', {}, 'Under Repository access choose “Only select repositories”, then foolscap-notes.'), h('li', {}, 'Press Generate token, copy it, and paste it here.')), inp, err, go) });
 }
