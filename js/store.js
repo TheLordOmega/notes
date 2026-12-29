@@ -220,7 +220,7 @@ export async function destroyNote(id) {
   for (const c of PARTS) for (const [k, d] of await readNote(id, c)) { JSON.stringify(d || {}).replace(/"(f[a-z2-9]{12})"/g, (_, f) => used.add(f)); await del(`notes/${id}/${c}/${k}`); }
   await del('search/' + id); await del('notes/' + id);
   // An attachment can be shared with a duplicate, so remove only files no other note lists.
-  const kept = new Set([...notes.values()].flatMap(n => n.files || [])); for (const f of used) if (files.has(f) && !kept.has(f)) await blobs.drop(f);
+  const kept = JSON.stringify([...notes.values()]); for (const f of used) if (files.has(f) && !kept.includes(f)) await blobs.drop(f);
 }
 export async function duplicateNote(id) {
   const n = notes.get(id), nid = await createNote({ ...n, title: (n.title || 'Untitled') + ' copy', pinned: false, locked: false, updated: Date.now(), created: Date.now() });
