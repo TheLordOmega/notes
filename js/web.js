@@ -1,6 +1,6 @@
 // Only for the copy of the app on its own web address: installing it, updating it, and setting up sync.
 import { h, android, icon, sheet, toast, dialog } from './util.js';
-import { config, setConfig, checkKey, readInvite, inviteUrl, KEY_URL } from './cloud.js';
+import { follow, config, setConfig, checkKey, readInvite, inviteUrl, KEY_URL } from './cloud.js';
 
 export const hosted = !window.claude;
 let prompt = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; }); addEventListener('appinstalled', () => { prompt = null; toast('Notes is installed'); });
@@ -14,11 +14,12 @@ export async function boot() {
   const c = location.hash.startsWith('#sync=') && readInvite(location.hash);
   if (location.hash.startsWith('#sync=')) { history.replaceState(null, '', location.pathname + location.search); if (!c) toast('That sync link is not complete. Scan the code again.', { ms: 6000 }); }
   const had = config(); if (c && !(had?.repo === c.repo && had.token === c.token) && await dialog({ title: 'Sync this device?', text: `Notes will be kept in ${c.repo} on GitHub, together with any notes already on this device.`, ok: 'Sync' })) { setConfig(c); toast('Sync is on'); }
+  await Promise.race([follow(), new Promise(r => setTimeout(r, 2000))]);
   navigator.storage?.persist?.().catch(() => {});
   if (!navigator.serviceWorker || !isSecureContext) return; const old = navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (going) location.reload(); });
   navigator.serviceWorker.register('sw.js').then(r => {
-    reg = r; const offer = w => { if (w && going) w.postMessage('go'); else if (w && old) toast('A new version is ready', { action: 'Update', act: () => { going = true; w.postMessage('go'); }, ms: 12000 }); }; offer(r.waiting);
+    reg = r; const offer = w => { if (w && going) w.postMessage('go'); else if (w && old) toast('A new version is ready', { action: 'Update', act: () => { going = true; w.postMessage('go'); }, ms: 12000 }); }; going ||= !!(old && r.waiting); offer(r.waiting); // a version that was fetched last time opens now, before any writing starts
     r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
   }).catch(e => console.warn('offline copy', e.message));
 }
@@ -41,12 +42,12 @@ export function syncRows() {
   return [row('Add another device', 'Show a code to scan with your phone', 'phone', invite), row('Stop syncing here', `Uses ${c.repo}. Notes stay on this device.`, 'cloudoff', async () => { if (await dialog({ title: 'Stop syncing on this device?', text: 'Notes stay here and on your other devices, but changes will no longer move between them.', ok: 'Stop syncing' })) { setConfig(null); location.reload(); } })];
 }
 
-const WHY = { public: 'That repository is public, so anyone could read your notes. Make it private on GitHub first.', auth: 'GitHub did not accept that key for foolscap-notes. Check that you picked that repository when you made it.', unavailable: 'GitHub could not be reached. Check your connection and try again.' };
+const WHY = { public: 'That repository is public, so anyone could read your notes. Make it private on GitHub first.', auth: 'GitHub did not accept that key for notes-sync. Check that you picked that repository when you made it.', unavailable: 'GitHub could not be reached. Check your connection and try again.' };
 export function setup() {
   const inp = h('input.minp', { type: 'password', placeholder: 'Paste the key', 'aria-label': 'GitHub key', autocomplete: 'off', autocapitalize: 'off', spellcheck: false }), err = h('p.bad', { role: 'alert' });
   const go = h('button.big', { type: 'button', onclick: async () => { err.textContent = ''; go.disabled = true; go.textContent = 'Checking'; try { setConfig(await checkKey(inp.value)); location.hash = 'setup'; location.reload(); } catch (e) { err.textContent = WHY[e.code] || WHY.unavailable; go.disabled = false; go.textContent = 'Turn on sync'; } } }, 'Turn on sync'); inp.onkeydown = e => { if (e.key === 'Enter') go.click(); };
-  sheet({ title: 'Set up sync', body: h('div', {}, h('p.hintp', {}, 'You do this once. Your notes go to a private repository on your GitHub called foolscap-notes. Other devices then join by scanning a code.'),
-    h('ol.how', {}, h('li', {}, h('a', { href: KEY_URL, target: '_blank', rel: 'noopener' }, 'Open the key form on GitHub'), '. The name and permission are filled in.'), h('li', {}, 'Under Repository access choose “Only select repositories”, then foolscap-notes.'), h('li', {}, 'Press Generate token, copy it, and paste it here.')), inp, err, go) });
+  sheet({ title: 'Set up sync', body: h('div', {}, h('p.hintp', {}, 'You do this once. Your notes go to a private repository on your GitHub called notes-sync. Other devices then join by scanning a code.'),
+    h('ol.how', {}, h('li', {}, h('a', { href: KEY_URL, target: '_blank', rel: 'noopener' }, 'Open the key form on GitHub'), '. The name and permission are filled in.'), h('li', {}, 'Under Repository access choose “Only select repositories”, then notes-sync.'), h('li', {}, 'Press Generate token, copy it, and paste it here.')), inp, err, go) });
 }
 async function invite() {
   const { default: qrcode } = await import('../vendor/qrcode.mjs'), q = qrcode(0, 'L'), url = inviteUrl(); q.addData(url); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;

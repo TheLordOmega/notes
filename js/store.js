@@ -1,7 +1,7 @@
 // Local-first store. Every write lands in memory and IndexedDB first, then an outbox sends it to the
 // signed-in person's private database, which pushes it to their other devices. Reads work the other way round.
 import { uid, blobToB64, b64ToBytes, bytesToB64 } from './util.js';
-import { cloud, config } from './cloud.js';
+import { cloud, config, libraryOf } from './cloud.js';
 
 export const DEVICE = (() => { try { return localStorage.fsDevice ||= uid(5); } catch { return uid(5); } })();
 const subs = new Set();
@@ -194,13 +194,14 @@ async function mirrorTop() {
 }
 export async function start() {
   let known = {}; try { known = JSON.parse(localStorage.fsDb || '{}'); } catch { /* first visit */ }
+  /* this name is older than the app's. The notes on every device are in it, so it stays. */
   await openIdb(known.name || 'foolscap-1'); await mirrorTop(); ready.local = true; emit('ready');
   const use = n => window.claude.use(n).catch(() => null); let d, a, id;
   if (window.claude?.use) { let u; [d, u, a] = await Promise.all([use('db'), use('user'), use('assets')]); id = d && u ? await u.id().catch(() => null) : null; }
   else if (config()) ({ id, db: d, assets: a } = cloud(config(), hooks));
   if (!d || !id) { setSync('local'); ready.remote = true; emit('ready'); return; }
-  if (known.uid && known.uid !== id) { // a different person signed in on this browser: never mix libraries
-    idb?.close(); Object.values(TOP).forEach(m => m.clear()); outbox.clear(); known = { uid: id, name: 'foolscap-' + uid(6) };
+  if (known.uid && libraryOf(known.uid) !== id) { // a different person signed in on this browser: never mix libraries
+    idb?.close(); Object.values(TOP).forEach(m => m.clear()); outbox.clear(); known = { uid: id, name: 'notes-' + uid(6) };
     try { localStorage.fsDb = JSON.stringify(known); } catch { /* private mode */ }
     await openIdb(known.name); await mirrorTop();
   } else try { localStorage.fsDb = JSON.stringify({ uid: id, name: known.name || 'foolscap-1' }); } catch { /* private mode */ }

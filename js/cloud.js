@@ -2,10 +2,14 @@
 // One JSON file per document, one commit per batch of changes. store.js sees the same small database it uses elsewhere.
 import { blobToB64 } from './util.js';
 
-const API = 'https://api.github.com', REPO = 'foolscap-notes';
+const API = 'https://api.github.com', REPO = 'notes-sync', OLD = /\/foolscap-notes$/; // its name until 29 Dec 2026
 const fail = (code, message = code) => Object.assign(new Error(message), { code }), nap = ms => new Promise(r => setTimeout(r, ms));
 export const config = () => { try { return JSON.parse(localStorage.fsSync || 'null'); } catch { return null; } };
 export const setConfig = c => { c ? localStorage.fsSync = JSON.stringify(c) : delete localStorage.fsSync; };
+/** One library whatever the repository was called when this device joined: the name decides which notes on the device belong to it. */
+export const libraryOf = id => id?.replace(OLD, '/' + REPO);
+/** Moves this device to the new name once the repository really has it. Notes are not touched. */
+export async function follow() { const c = config(); if (!c || !OLD.test(c.repo)) return; const repo = libraryOf(c.repo); try { await call(c.token, '/repos/' + repo); } catch { return; } setConfig({ ...c, repo }); }
 /** GitHub's form for a key, filled in as far as a link can. The repository is picked by hand. */
 export const KEY_URL = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({ name: 'Notes app', description: 'Lets the Notes app keep notes in ' + REPO, expires_in: 'none', contents: 'write' });
 export const inviteUrl = () => { const c = config(); return location.origin + location.pathname + '#sync=' + btoa(JSON.stringify([c.repo, c.token, c.branch])).replace(/=+$/, ''); };
@@ -89,5 +93,5 @@ export function cloud({ repo, token, branch = 'main' }, hooks) {
     get: async id => (await api('/git/blobs/' + id, { raw: true })).arrayBuffer(),
     delete: id => enqueue('files/' + id, { text: null, size: 0 }), list: async () => null,
   };
-  return { id: 'gh:' + repo, db, assets };
+  return { id: libraryOf('gh:' + repo), db, assets };
 }
