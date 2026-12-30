@@ -22,20 +22,20 @@ async function file([name, ver, size, parts], step) {
 let runtime; const sets = {};
 const load = (set, files, rt) => sets[set] ??= (async () => {
   const all = [...rt, ...files], total = all.reduce((s, f) => s + f[2], 0); let got = 0, last = 0; const step = n => { got += n; if (got - last > 4e5) { last = got; postMessage({ progress: Math.min(1, got / total), set }); } };
-  runtime ??= file(rt[0], step).then(b => { ort.env.wasm.wasmBinary = b; ort.env.wasm.wasmPaths = { mjs: at('vendor/ort/ort-wasm-simd-threaded.mjs') }; }); await runtime; const buf = await Promise.all(files.map(f => file(f, step)));
+  runtime ??= file(rt[0], step).then(b => { ort.env.wasm.wasmBinary = b; ort.env.wasm.wasmPaths = { mjs: at('vendor/ort/ort-wasm-simd-threaded.mjs') }; }); await runtime; const buf = await Promise.all(files.map(f => file(f, step))); if (set === 'words') idb('readonly', s => s.getAllKeys()).then(K => { for (const k of K || []) if (k.startsWith('models/words-cross')) idb('readwrite', s => s.delete(k)); }); /* a file only the first word reader had */
   const S = {}; for (let i = 0; i < files.length; i++) { const k = files[i][0].match(/-(\w+)(\.\w+)?$/)[1]; S[k] = /json$/.test(files[i][0]) ? JSON.parse(new TextDecoder().decode(buf[i])) : await ort.InferenceSession.create(new Uint8Array(buf[i]), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }); } return S;
 })().catch(e => { delete sets[set]; runtime = undefined; throw e; });
 
-const F = (d, s) => new ort.Tensor('float32', d, s), I = t => new ort.Tensor('int64', BigInt64Array.from(t, BigInt), [1, t.length]);
-/** Best token and its log-probability. */
-const top = l => { let m = 0; for (let j = 1; j < l.length; j++) if (l[j] > l[m]) m = j; let z = 0; for (let j = 0; j < l.length; j++) z += Math.exp(l[j] - l[m]); return [m, -Math.log(z)]; };
+const F = (d, s) => new ort.Tensor('float32', d, s), I = (t, s = [t.length]) => new ort.Tensor('int64', BigInt64Array.from(t, BigInt), s);
+/** One symbol further for every reading at once. pick says which earlier reading each one goes on from. */
+const step = async (S, m, y, pick, k) => { const r = await S.dec.run({ y: I(y, [y.length, 1]), p: I([k]), pick: I(pick), past: m.past, cross: m.cross }); m.past = r.present; return r.logits.data; };
+const memory = (cross, heads, size) => ({ cross, past: F(new Float32Array(0), [cross.dims[0], 1, heads, 0, size]) });
 
 /* ---------- words ---------- */
-async function words(S, px, max) {
-  const x = new Float32Array(3 * 384 * 384), n = 384 * 384; for (let i = 0; i < n; i++) x[i] = x[n + i] = x[2 * n + i] = px[i] / 127.5 - 1;
-  const h = Object.values(await S.enc.run({ [S.enc.inputNames[0]]: F(x, [1, 3, 384, 384]) }))[0], P = {}; const put = r => { for (const k in r) if (k !== 'logits') P[k.replace('present', 'past_key_values')] = r[k]; };
-  put(await S.cross.run({ encoder_hidden_states: h })); for (const k of S.dec.inputNames) if (k.includes('.decoder.')) P[k] = F(new Float32Array(0), [1, 8, 0, 32]);
-  let t = 2, lp = 0, o = []; while (o.length < max) { const f = { input_ids: I([t]) }; for (const k of S.dec.inputNames) if (P[k]) f[k] = P[k]; const r = await S.dec.run(f); put(r); const [m, p] = top(r.logits.data); lp += p; if (m === 2) break; o.push(t = m); if (o.length > 6 && o.slice(-6).every((v, i, a) => v === a[i % 2])) { o = o.slice(0, -5); break; } } // a short loop means it lost the line
+async function words(S, px, ink, max) {
+  const x = new Float32Array(px.length); for (let i = 0; i < x.length; i++) x[i] = px[i] / 127.5 - 1;
+  const m = memory((await S.enc.run({ x: F(x, [1, 576, 256]), ink: F(Float32Array.from(ink), [1, 576]) })).cross, 8, 32); let t = 2, lp = 0, o = []; // one reading at a time: three side by side were no better on real handwriting
+  while (o.length < max) { const l = await step(S, m, [t], [0], o.length); let b = 1; for (let j = 2; j < l.length; j++) if (l[j] > l[b]) b = j; let z = 0; for (let j = 1; j < l.length; j++) z += Math.exp(l[j] - l[b]); lp -= Math.log(z); if (b === 2) break; o.push(t = b); if (o.length > 6 && o.slice(-6).every((v, i, a) => v === a[i % 2])) { o = o.slice(0, -5); break; } } // a short loop means it lost the line
   return { text: o.map(i => S.vocab[i] || '').join('').replace(/▁/g, ' ').trim(), conf: lp / (o.length + 1) };
 }
 
@@ -52,14 +52,16 @@ export function feats(strokes) {
 const SUM = /^([\w(){}[\]=+\-,.|/*!&]|\}\{|\^\{|\\\\|<\/s>|\\(frac|sqrt|int|sum|pi|theta|infty|cdot|times|div|rightarrow|begin\{matrix\}|end\{matrix\}|%))$/, LOW = /\\int|\\sum|log|lim/;
 async function maths(S, strokes, sum) {
   const W = sum ? 4 : 2, no = sum ? S.no ??= S.vocab.flatMap((t, i) => SUM.test(t) ? [] : [i]) : []; // readings kept side by side; symbols ruled out
-  const x = feats(strokes), h = (await S.enc.run({ x: F(x, [1, x.length / 4, 4]) })).h; let beams = [{ y: [1], lp: 0 }]; const done = [];
+  const x = feats(strokes), mem = memory((await S.enc.run({ x: F(x, [1, x.length / 4, 4]) })).cross, 4, 64), V = S.vocab.length; let beams = [{ y: [1], lp: 0, from: 0 }]; const done = [];
   for (let k = 0; k < 90 && beams.length; k++) {
-    const next = []; for (const b of beams) { const l = (await S.dec.run({ y: I(b.y), h })).logits.data; for (const j of no) if (S.vocab[j] !== '_{' || !LOW.test(b.y.map(t => S.vocab[t]).join(''))) l[j] = -1e9; let m = -1e9; for (const v of l) if (v > m) m = v; let z = 0; for (const v of l) z += Math.exp(v - m); const lz = m + Math.log(z); const c = []; for (let j = 0; j < l.length; j++) if (l[j] > m - 5) c.push([j, l[j] - lz]); c.sort((a, b) => b[1] - a[1]); for (const [j, p] of c.slice(0, W)) (j === 2 ? done : next).push({ y: [...b.y, j], lp: b.lp + p }); }
+    const next = [], all = await step(S, mem, beams.map(b => b.y.at(-1)), beams.map(b => b.from), k); for (const [from, b] of beams.entries()) { const l = all.subarray(from * V, from * V + V); for (const j of no) if (S.vocab[j] !== '_{' || !LOW.test(b.y.map(t => S.vocab[t]).join(''))) l[j] = -1e9; let m = -1e9; for (const v of l) if (v > m) m = v; let z = 0; for (const v of l) z += Math.exp(v - m); const lz = m + Math.log(z); const c = []; for (let j = 0; j < l.length; j++) if (l[j] > m - 5) c.push([j, l[j] - lz]); c.sort((a, b) => b[1] - a[1]); for (const [j, p] of c.slice(0, W)) (j === 2 ? done : next).push({ y: [...b.y, j], lp: b.lp + p, from }); }
     next.sort((a, b) => b.lp - a.lp); beams = next.slice(0, W); if (k > 9 && !done.length && beams[0]?.lp / (k + 1) < -1.1) break; /* lost: not maths */ done.sort((a, b) => b.lp / b.y.length - a.lp / a.y.length); if (done.length && (!beams.length || done[0].lp >= beams[0].lp + (sum ? 2.5 : 0))) break;
   }
   const show = b => ({ prose: b.y[1] === 3, latex: b.y.slice(1).filter(t => t !== 2).map(t => S.vocab[t]).map(t => /^\\[a-zA-Z]+$/.test(t) ? t + ' ' : t).join('').trim(), conf: done.length ? b.lp / (b.y.length - 1) : -9 });
   return { ...show(done[0] || beams[0]), ...(sum && { others: done.slice(1, 8).map(show) }) };
 }
 
+/* ---------- the queue ---------- */
+const first = { words: S => words(S, new Uint8Array(576 * 256), Array.from({ length: 576 }, (_, i) => +(i > 380)), 2), maths: S => maths(S, [[[0, 0], [9, 9]]]) }; // the very first run is the slow one, so nobody waits for it
 let chain = Promise.resolve();
-self.onmessage = ({ data: d }) => { chain = chain.then(async () => { try { const S = await load(d.set, d.files, d.runtime); postMessage({ id: d.id, r: d.op === 'load' ? true : d.set === 'words' ? await words(S, d.px, d.max) : await maths(S, d.strokes, d.sum) }); } catch (e) { postMessage({ id: d.id, error: String(e?.message || e) }); } }); };
+self.onmessage = ({ data: d }) => { chain = chain.then(async () => { try { const fresh = !sets[d.set], S = await load(d.set, d.files, d.runtime); if (fresh) await first[d.set](S); postMessage({ id: d.id, r: d.op === 'load' ? true : d.set === 'words' ? await words(S, d.px, d.ink, d.max) : await maths(S, d.strokes, d.sum) }); } catch (e) { postMessage({ id: d.id, error: String(e?.message || e) }); } }); };

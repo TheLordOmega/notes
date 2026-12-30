@@ -5,7 +5,7 @@ import { notes, prefs, setPref, blobs, patchNote, put, search, readNote } from '
 import { Ink, PENS, PAPERS, TINTS, SIZES, SHAPES, inkColor, union, isDark } from './ink.js';
 import { loadMaths, evalLine, graph, tex, exprTex, mixed, GCOL, loadKatex, norm, worth, solveOne, variables } from './maths.js';
 import { clean, hydrateMaths, rich, mdToHtml } from './md.js';
-import { readInk, readMaths, readSum, readError, onDevice, warm, prepare } from './read.js';
+import { readInk, readMaths, readSum, readError, onDevice, warm, prepare, ahead } from './read.js';
 import { checkLines } from './work.js';
 import { formatPop, liveMaths, answerMenu, stepsSheet, copy } from './text.js';
 
@@ -36,7 +36,7 @@ function drawTool(t) {
 }
 
 export class InkNote {
-  constructor(host, id, api) { Object.assign(this, { host, id, api, G: new Map(), urls: new Map(), busy: 0 }); }
+  constructor(host, id, api) { Object.assign(this, { host, id, api, G: new Map(), urls: new Map(), busy: 0, born: Date.now() }); }
   async open() {
     this.stage = h('div'); this.tray = h('div.tray.noink', { role: 'toolbar', 'aria-label': 'Drawing tools' }); this.selbar = h('div.selbar', { hidden: true }); this.chip = h('button.pagechip.noink', { type: 'button', onclick: () => this.pagesSheet() }); this.dock = this.api.dock || this.host; this.host.append(this.stage, this.selbar); this.dock.append(this.tray); if (!this.api.dock) this.stage.after(this.chip);
     const ink = this.ink = new Ink(this.stage, this.id, { renderObj: p => this.objects(p), renderPdf: (p, k, m) => this.api.pdf.page(p, k, m, () => ink.draw()), inline: !!this.api.dock }); this.t = prefs.tool || 'fountain'; ink.getTool = t => t === 'pen' || PENS[t || this.t] ? { ...setOf(PENS[t] ? t : this.t), k: PENS[t] ? t : this.t } : setOf(t || this.t); ink.topPad = this.api.dock ? 0 : 64; this.setT(this.t);
@@ -48,7 +48,7 @@ export class InkNote {
     on('stroke', d => this.wrote(d)); on('ctx', e => menu({ x: e.clientX, y: e.clientY }, [clipboard && { label: 'Paste', icon: 'copy', act: () => { const [x, y] = ink.toWorld(e), p = ink.pageAt(x, y) || ink.current(); ink.paste(clipboard, p, [x - p.x, y - p.y]); } }, { label: 'Select everything on this page', icon: 'lasso', act: () => this.selectAll() }, { label: 'Undo', icon: 'undo', act: () => ink.undo() }]));
     this.stage.addEventListener('pointerdown', e => { if (this.active && !this.active.contains(e.target)) { this.deactivate(); if (this.t === 'text') e.stopImmediatePropagation(); } }, true);
     this.stage.addEventListener('dblclick', e => { const el = e.target.closest('.obj'); if (el) this.activate(el); });
-    await ink.load(); if (!ink.pages.length && !this.api.waiting?.()) this.first(); this.trayUi(); setTimeout(() => { if (this.dead) return; loadMaths(); warm('maths'); }, 700); /* after the page has slid in */ this.thumbSoon = setTimeout(() => this.thumb(), 2500); setTimeout(() => this.dead || this.reanswer(), 1200);
+    await ink.load(); if (!ink.pages.length && !this.api.waiting?.()) this.first(); this.trayUi(); setTimeout(() => { if (this.dead) return; loadMaths(); warm('maths', 'words'); }, 700); /* after the page has slid in */ this.thumbSoon = setTimeout(() => this.thumb(), 2500); setTimeout(() => this.dead || this.reanswer(), 1200);
   }
   first() { const n = notes.get(this.id), sz = n?.size || prefs.size || 'phone'; this.ink._ins({ ...this.ink.newPage({ size: sz }), size: sz, w: SIZES[sz][0], h: SIZES[sz][1], paper: n?.paper || prefs.paper || 'ruled', tint: prefs.tint || 'auto', o: 1, strokes: [], ver: 0, el: h('div.pgw') }); this.ink.fit(); }
   touch = debounce(() => { if (!this.dead) patchNote(this.id, {}); }, 1500);
@@ -127,7 +127,7 @@ export class InkNote {
   /* ---------- selection ---------- */
   selectAll() { const p = this.ink.current(); this.setT('lasso'); if (p.strokes.length || Object.keys(p.objs).length) this.ink.select(p, p.strokes.slice(), Object.keys(p.objs)); }
   selection() {
-    const S = this.ink.sel; if (!S) { this.unsel?.(); this.unsel = null; this.selbar.hidden = true; return; } this.unsel ??= onBack(() => { this.ink.clearSel(); this.ink.draw(); }); const ink = S.s.length > 0, one = S.o.length === 1 && !ink ? S.pg.objs[S.o[0]] : null, B = (ic, l, f) => h('button', { type: 'button', onclick: f }, icon(ic, 18), h('span', {}, l)); const el1 = one && $(`[data-o="${S.o[0]}"]`, S.pg.el);
+    const S = this.ink.sel; if (S?.s.length) ahead(this.ink.parts({ strokes: S.s }), { answers: this.answers(S.pg) }); if (!S) { this.unsel?.(); this.unsel = null; this.selbar.hidden = true; return; } this.unsel ??= onBack(() => { this.ink.clearSel(); this.ink.draw(); }); const ink = S.s.length > 0, one = S.o.length === 1 && !ink ? S.pg.objs[S.o[0]] : null, B = (ic, l, f) => h('button', { type: 'button', onclick: f }, icon(ic, 18), h('span', {}, l)); const el1 = one && $(`[data-o="${S.o[0]}"]`, S.pg.el);
     this.selbar.replaceChildren(...[ink && B('textread', 'To text', () => this.convertSel()), ink && B('sum', 'Solve', () => this.solveSel()), ink && B('graph', 'Graph', () => this.graphSel()), one && /text|sticky|graph|math/.test(one.t) && B('pen', 'Edit', () => this.activate(el1)), one?.t === 'link' && B('fwd', 'Open', () => this.api.openNote(one.n)), B('copy', 'Copy', () => { clipboard = this.ink.copySel(); toast('Copied. Long-press or right-click to paste.'); }), ink && B('shapes', 'Style', () => this.styleSel()), B('trash', 'Delete', () => this.ink.deleteSel()), B('more', 'More', e => this.moreSel(e.currentTarget))].filter(Boolean)); this.selbar.hidden = false; this.placeBar();
   }
   placeBar() { const S = this.ink.sel; if (!S?.screen || this.selbar.hidden) return; const [a, b, c, d] = S.screen, w = this.selbar.offsetWidth, H = this.selbar.offsetHeight, W = this.ink.ww, top = this.api.dock ? -60 : 62; const y = b - H - 12 > top ? b - H - 12 : Math.min(d + 14, this.api.dock ? 1e6 : this.ink.hh - H - 110); this.selbar.style.transform = `translate(${clamp((a + c) / 2 - w / 2, 8, Math.max(8, W - w - 8))}px,${Math.max(top, y)}px)`; this.selbar.classList.toggle('busy', !!this.ink.selM); }
@@ -163,6 +163,7 @@ export class InkNote {
 
   /* ---------- live answers and checking ---------- */
   wrote({ pg, s }) {
+    clearTimeout(this.rdT); this.rdT = setTimeout(() => this.dead || ahead(this.ink.parts(pg).filter(l => l.s?.some(x => x.t >= this.born)), { answers: this.answers(pg) }), 350); // what was just written is read while the pen rests
     this.clearMarks(pg, s); if (this.autoCheck) this.checkSoon(pg, s); if (prefs.liveMath === false) return; clearTimeout(this.eqT); let e = null; const y = (s.b[1] + s.b[3]) / 2;
     for (const [k, o] of Object.entries(pg.objs)) { // writing over an answer, or changing the sum in front of it
       if (o.t !== 'ans' || o.c === undefined || Math.abs(y - o.c) > o.hh * .9) continue; const past = s.b[0] > o.x - 6 && s.b[0] < o.x + o.hh * 5, sum = !past && s.b[0] > o.l - o.hh * 1.5 && s.b[0] < o.x; if (!past && !sum) continue;
@@ -220,7 +221,7 @@ export class InkNote {
   thumb() { const n = notes.get(this.id); if (!n || n.locked || !this.ink.pages.length) return; const t = this.ink.thumb(n.parent ? 700 : 240); if (t && t !== n.thumb) patchNote(this.id, { thumb: t, np: this.ink.pages.length }, false); }
   audioAt(t) { this.ink.reveal = t; this.ink.draw(); }
   append(md) { const p = this.ink.addPage(this.ink.pages.length, { bg: undefined }); this.ink.addObj(p, { t: 'text', html: clean(mdToHtml(md)), fs: 17, x: 40, y: 50, w: p.w - 80, h: 200 }); }
-  async close() { this.deactivate(); this.ink.clearSel(); clearTimeout(this.eqT); clearTimeout(this.ckT); clearTimeout(this.thumbSoon); this.ink.flush(); if (this.changed) { this.thumb(); const n = notes.get(this.id); if (prefs.index !== false && onDevice() && !n?.locked && (!n?.parent || n.size === 'block')) { const P = this.ink.pages.filter(p => p.strokes.length > 3).slice(-6); this.readAll(P).catch(e => readError(e, true)).finally(() => this.end()); return; } } this.end(); }
+  async close() { this.deactivate(); this.ink.clearSel(); clearTimeout(this.eqT); clearTimeout(this.rdT); clearTimeout(this.ckT); clearTimeout(this.thumbSoon); this.ink.flush(); if (this.changed) { this.thumb(); const n = notes.get(this.id); if (prefs.index !== false && onDevice() && !n?.locked && (!n?.parent || n.size === 'block')) { const P = this.ink.pages.filter(p => p.strokes.length > 3).slice(-6); this.readAll(P).catch(e => readError(e, true)).finally(() => this.end()); return; } } this.end(); }
   end() { if (this.dead) return; this.dead = true; this.G.forEach(g => g.destroy()); this.urls.forEach(u => URL.revokeObjectURL(u)); this.ink.destroy(); this.tray.remove(); this.host.remove(); }
 }
 export function toggle(label, on, f, note) { const b = h('button.switch', { type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label, onclick: () => { on = !on; b.setAttribute('aria-checked', String(on)); f(on); } }, h('i')); return h('div.srow.tg', {}, h('span', {}, label, note && h('small', {}, note)), b); }

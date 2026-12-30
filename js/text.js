@@ -5,7 +5,7 @@ import { clean, adopt, hydrateMaths, htmlToMd, mdToHtml, rich, plain } from './m
 import { loadMaths, evalLine, graph, tex, exprTex, fmt, exact, variables, parses, norm, loadKatex, GCOL, worth } from './maths.js';
 import { paint, prep, rows } from './ink.js';
 import { blockOf, setBlock, setList, inList, insertAt, tidy } from './blocks.js';
-import { readInk, readError, warm } from './read.js';
+import { readInk, readError, warm, onDevice } from './read.js';
 import { workSteps, stepsMd } from './work.js';
 import { facts, titleOf, clonePage, fullDate, sayDate } from './tree.js';
 import { Blocks, BOX, embedOf, shine } from './edit.js';
@@ -86,23 +86,30 @@ function speech() {
 /* ---------- handwriting pad ---------- */
 export class Pad {
   constructor(host, { insert, back, before, close }) {
-    warm('maths', 'words'); this.unback = onBack(close); this.S = []; const cv = this.cv = h('canvas', { 'aria-label': 'Write here' }), hint = this.hint = h('span.ph', {}, 'Write here'), stat = this.stat = h('span.st'); this.insert = insert; this.before = before;
+    warm('maths', 'words'); const shut = close; close = () => { if (this.S.length) this.read(); shut(); }; this.unback = onBack(close); this.S = []; const cv = this.cv = h('canvas', { 'aria-label': 'Write here' }), hint = this.hint = h('span.ph', {}, 'Write here'), stat = this.stat = h('div.st', { 'aria-live': 'polite' }); this.insert = insert; this.before = before;
     const key = (t, f, l) => h('button.key', { type: 'button', onclick: f, 'aria-label': l || t }, t); this.el = h('div.pad.noink', {}, h('div.area', {}, cv, hint, stat), h('div.keys', {}, h('button.key', { type: 'button', 'aria-label': 'Undo stroke', onclick: () => { this.S.pop(); this.draw(); this.wait(); } }, icon('undo', 19)), key('space', () => insert(' ')), h('button.key', { type: 'button', 'aria-label': 'Delete backwards', onclick: back }, '⌫'), h('button.key', { type: 'button', 'aria-label': 'New line', onclick: () => insert('\n') }, '⏎'), h('button.key.go', { type: 'button', onclick: () => this.read() }, 'Convert'), h('button.key', { type: 'button', 'aria-label': 'Close the pad', onclick: close }, icon('down', 19)))); host.append(this.el);
     this.el.addEventListener('pointerdown', e => { if (!e.target.closest('canvas')) e.preventDefault(); });
     let cur = null; const at = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, e.pointerType === 'pen' ? e.pressure || .5 : .5]; };
-    cv.addEventListener('pointerdown', e => { e.preventDefault(); if (cur) return; cv.setPointerCapture(e.pointerId); clearTimeout(this.t); cur = { id: uid(5), k: 'ball', c: 'ink', w: 3, ds: 0, t: Date.now(), pts: [at(e)], pr: e.pointerType === 'pen', pid: e.pointerId }; hint.hidden = true; });
-    cv.addEventListener('pointermove', e => { if (cur?.pid !== e.pointerId) return; for (const q of e.getCoalescedEvents?.() || [e]) cur.pts.push(at(q)); cur.path = null; this.draw(cur); });
+    cv.addEventListener('pointerdown', e => { e.preventDefault(); if (cur) return; cv.setPointerCapture(e.pointerId); clearTimeout(this.t); clearTimeout(this.pk); cur = { id: uid(5), k: 'ball', c: 'ink', w: 3, ds: 0, t: Date.now(), pts: [at(e)], pr: e.pointerType === 'pen', pid: e.pointerId }; hint.hidden = true; });
+    cv.addEventListener('pointermove', e => { if (cur?.pid !== e.pointerId) return; const E = e.getCoalescedEvents?.() || []; for (const q of E.length ? E : [e]) cur.pts.push(at(q)); cur.path = null; this.draw(cur); });
     const up = e => { if (cur?.pid !== e.pointerId) return; this.S.push(prep(cur)); cur = null; this.draw(); this.wait(); }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     this.ro = new ResizeObserver(() => this.draw()); this.ro.observe(cv);
   }
-  wait() { clearTimeout(this.t); this.hint.hidden = !!this.S.length; if (this.S.length) this.t = setTimeout(() => this.read(), 1300); }
+  /** The text shows above the ink after every stroke, and goes into the note as soon as the pen rests. */
+  wait() { clearTimeout(this.t); clearTimeout(this.pk); this.hint.hidden = !!this.S.length; if (!this.S.length) return this.say(''); this.pk = setTimeout(() => this.peek(), 60); this.t = setTimeout(() => this.read(), 700); }
+  say(t) { this.stat.replaceChildren(...t ? [/\$/.test(t) ? rich(t) : h('span', {}, t)] : []); }
+  async peek() {
+    if (this.peeking || !onDevice()) return; this.peeking = true;
+    try { for (let n = -1; n !== this.S.length && this.S.length && !this.busy;) { n = this.S.length; const S = this.S, t = await this.text(S.slice(), true); if (S === this.S && !this.busy) this.say(t); } } catch { /* read() says so */ } this.peeking = false;
+  }
+  async text(S, quick) { return (await readInk(rows(S), { quick })).replace(/\$\$/g, '$').replace(/\n+/g, ' ').replace(/^(##|-) /, ''); }
   draw(cur) { const d = Math.min(devicePixelRatio || 1, 2.5), w = this.cv.clientWidth, H = this.cv.clientHeight; if (this.cv.width !== Math.round(w * d) || this.cv.height !== Math.round(H * d)) { this.cv.width = Math.round(w * d); this.cv.height = Math.round(H * d); } const c = this.cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, H); c.strokeStyle = dark() ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.12)'; c.beginPath(); c.moveTo(16, H * .72); c.lineTo(w - 16, H * .72); c.stroke(); for (const s of cur ? [...this.S, cur] : this.S) paint(c, s, dark()); }
   async read() {
-    clearTimeout(this.t); if (!this.S.length || this.busy) return; const S = this.S; this.S = []; this.busy = true; this.stat.textContent = 'Reading'; this.el.classList.add('busy'); this.draw();
-    try { const t = (await readInk(rows(S))).replace(/\$\$/g, '$').replace(/\n+/g, ' ').replace(/^(##|-) /, ''); if (t) this.insert(t + ' ', true); else toast('Nothing readable there. Try writing a little larger.'); } catch (e) { this.S = [...S, ...this.S]; this.draw(); readError(e); }
-    this.busy = false; this.stat.textContent = ''; this.el.classList.remove('busy'); if (this.S.length) this.wait(); else this.hint.hidden = !!this.S.length;
+    clearTimeout(this.t); if (!this.S.length || this.busy) return; const S = this.S; this.S = []; this.busy = true; const slow = setTimeout(() => { if (!this.stat.firstChild) this.say('Reading'); this.el.classList.add('busy'); }, 150); this.draw();
+    try { const t = await this.text(S); if (t) this.insert(t + ' ', true); else toast('Nothing readable there. Try writing a little larger.'); } catch (e) { this.S = [...S, ...this.S]; this.draw(); readError(e); }
+    clearTimeout(slow); this.busy = false; this.say(''); this.el.classList.remove('busy'); if (this.S.length) this.wait(); else this.hint.hidden = !!this.S.length;
   }
-  destroy() { this.unback(); clearTimeout(this.t); this.ro.disconnect(); this.el.remove(); }
+  destroy() { this.unback(); clearTimeout(this.t); clearTimeout(this.pk); this.S = []; this.ro.disconnect(); this.el.remove(); }
 }
 
 /* ---------- the editor ---------- */

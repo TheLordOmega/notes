@@ -1,6 +1,6 @@
 Notes uses these parts made by others.
 
-Word reader: microsoft/trocr-small-handwritten, MIT License, Copyright (c) Microsoft Corporation. Converted and shrunk to run in a browser.
+Word reader: microsoft/trocr-small-handwritten, MIT License, Copyright (c) Microsoft Corporation. Trained further for this app on the IAM Handwriting Database and IMGUR5K (both for non-commercial use) and on handwriting fonts, then shrunk to run in a browser.
 https://huggingface.co/microsoft/trocr-small-handwritten
 
 Maths reader: trained for this app on MathWriting by Google, CC BY-NC-SA 4.0. Because of that licence this model is for non-commercial use, and must be passed on under the same terms.
